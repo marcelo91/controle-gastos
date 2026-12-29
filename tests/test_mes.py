@@ -3,6 +3,7 @@ import pytest
 from gastos.db import transacao
 from gastos.mes import (
     assinaturas_debito,
+    compromissos,
     criar_mes,
     fatura_prevista,
     parcela_ativa,
@@ -66,3 +67,25 @@ def test_criar_mes_ignora_conta_inativa(con_carregado):
 def test_resumo_de_mes_inexistente(con):
     with pytest.raises(ValueError, match="não existe"):
         resumo_previsto(con, "2030-11")
+
+
+@pytest.mark.parametrize("mes, esperado", [
+    # item, restantes, término, já no débito
+    ("2030-10", {("PARCELADO", 3, "2031-01", False), ("ASSINATURA", None, None, False),
+                 ("DEBITO COM FIM", 2, "2030-12", False)}),
+    ("2030-12", {("PARCELADO", 2, "2031-01", False), ("ASSINATURA", None, None, True),
+                 ("DEBITO COM FIM", 1, "2030-12", True)}),
+    ("2031-01", {("PARCELADO", 1, "2031-01", False), ("ASSINATURA", None, None, True)}),
+    ("2031-02", {("ASSINATURA", None, None, True)}),
+])
+def test_compromissos(con_carregado, mes, esperado):
+    assert {(c.item, c.restantes, c.termina, c.no_debito)
+            for c in compromissos(con_carregado, mes)} == esperado
+
+
+def test_compromisso_futuro_que_ja_nasce_no_debito(con_carregado):
+    con_carregado.execute(
+        "INSERT INTO parcelas (item, valor, primeira_cobranca, total_parcelas, debito_a_partir_de) "
+        "VALUES ('FUTURO', 10, '2030-12', 2, '2030-12')")
+    futuro = next(c for c in compromissos(con_carregado, "2030-11") if c.item == "FUTURO")
+    assert (futuro.no_debito, futuro.comeca, futuro.restantes) == (True, "2030-12", 2)

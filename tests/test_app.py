@@ -1,17 +1,26 @@
 """Abre a tela de verdade, sem navegador, sobre um banco fictício."""
 
+import time
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import FICTICIOS
-from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1 import AppTest, local_script_runner
 from test_regras import lancar, situacao
 
 from gastos.carga import carregar
 from gastos.db import conectar, migrar
 
 APP = str(Path(__file__).parents[1] / "app.py")
+
+
+@pytest.fixture(autouse=True)
+def relogio_estavel(monkeypatch):
+    """O AppTest conta o limite pelo relógio do sistema, que no WSL pode saltar minutos."""
+    monkeypatch.setattr(local_script_runner, "time",
+                        SimpleNamespace(time=time.monotonic, sleep=time.sleep))
 
 
 @pytest.fixture
@@ -85,3 +94,15 @@ def test_fecha_e_reabre_pela_tela(banco):
     assert not tela.exception
     assert banco.execute(
         "SELECT status FROM meses WHERE mes = '2030-11'").fetchone()["status"] == "aberto"
+
+
+def test_aba_de_assinaturas(banco):
+    carregar(banco, FICTICIOS)
+    tela = abrir()
+    assinaturas, parcelas = [d.value for d in tela.dataframe if "Item" in d.value]
+    assert assinaturas.to_dict("records") == [
+        {"Item": "ASSINATURA", "Por mês": "R$ 2,00", "Onde": "Cartão (débito em dezembro/2030)",
+         "Situação": "Ativa"}]
+    assert parcelas[["Item", "Faltam", "Termina", "Total que falta"]].values.tolist() == [
+        ["PARCELADO", "3x", "janeiro/2031", "R$ 30,00"],
+        ["DEBITO COM FIM", "2x", "dezembro/2030", "R$ 0,60"]]

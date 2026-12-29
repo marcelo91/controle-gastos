@@ -11,6 +11,7 @@ from gastos.db import CAMINHO_BANCO, conectar, migrar
 from gastos.extrato import ErroExtrato, importar
 from gastos.mes import (
     ajustar_conta,
+    compromissos,
     conferir_fechamento,
     fechar_mes,
     painel,
@@ -173,6 +174,41 @@ def aba_resumo(itens, colunas) -> None:
         hide_index=True, width="stretch", height="content")
 
 
+def aba_assinaturas(con, mes: str) -> None:
+    todos = compromissos(con, mes)
+
+    def onde(c) -> str:
+        if c.no_debito:
+            return "Débito"
+        if c.debito_a_partir_de:
+            return f"Cartão (débito em {nome_mes(c.debito_a_partir_de)})"
+        return "Cartão"
+
+    def tabela(titulo: str, itens: list, extras) -> None:
+        cobrados = [c for c in itens if c.comeca <= mes]
+        st.subheader(titulo)
+        if not itens:
+            st.caption("Nenhuma neste mês.")
+            return
+        cartao = sum(c.valor for c in cobrados if not c.no_debito)
+        debito = sum(c.valor for c in cobrados if c.no_debito)
+        st.caption(f"{reais(cartao + debito)} em {nome_mes(mes)}: {reais(cartao)} no cartão "
+                   f"e {reais(debito)} no débito.")
+        st.dataframe(
+            [{"Item": c.item, "Por mês": reais(c.valor), "Onde": onde(c)} | extras(c)
+             for c in itens],
+            column_config={"Por mês": valor("Por mês")},
+            hide_index=True, width="stretch", height="content")
+
+    def comeco(c) -> dict:
+        return {"Situação": "Ativa" if c.comeca <= mes else f"Começa em {nome_mes(c.comeca)}"}
+
+    tabela("Assinaturas", [c for c in todos if c.restantes is None], comeco)
+    tabela("Parcelas com data para acabar", [c for c in todos if c.restantes is not None],
+           lambda c: comeco(c) | {"Faltam": f"{c.restantes}x", "Termina": nome_mes(c.termina),
+                                  "Total que falta": reais(c.restantes * c.valor)})
+
+
 def aba_lancamentos(con, p, aberto: bool) -> None:
     oferecer_regras(con)
     so_pendentes = st.toggle(f"Só a classificar ({p.a_classificar})", value=p.a_classificar > 0,
@@ -258,8 +294,8 @@ def main() -> None:
         if p.a_classificar:
             st.warning(f"{contar(p.a_classificar, 'lançamento', 'lançamentos')} a classificar, com {reais(p.saida_sem_conta)} "
                        "de saídas. Veja a aba Lançamentos.")
-        contas, dia_a_dia, entradas, lancamentos = st.tabs(
-            ["Contas", "Dia a dia", "Entradas", "Lançamentos"])
+        contas, dia_a_dia, entradas, assinaturas, lancamentos = st.tabs(
+            ["Contas", "Dia a dia", "Entradas", "Assinaturas", "Lançamentos"])
         with contas:
             aba_contas(con, p, aberto)
         with dia_a_dia:
@@ -269,6 +305,8 @@ def main() -> None:
         with entradas:
             aba_resumo(p.do_tipo("entrada"), {
                 "Previsto": lambda i: i.previsto, "Recebido": lambda i: i.pago})
+        with assinaturas:
+            aba_assinaturas(con, mes)
         with lancamentos:
             aba_lancamentos(con, p, aberto)
 

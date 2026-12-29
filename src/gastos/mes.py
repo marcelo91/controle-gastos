@@ -231,9 +231,13 @@ class Conferencia:
         return self.ultimo_lancamento is None or self.ultimo_lancamento < self.fim_do_mes
 
 
-def mes_seguinte(mes: str) -> str:
-    ano, numero = divmod(_indice(mes) + 1, 12)
+def _mes_do_indice(indice: int) -> str:
+    ano, numero = divmod(indice, 12)
     return f"{ano:04d}-{numero + 1:02d}"
+
+
+def mes_seguinte(mes: str) -> str:
+    return _mes_do_indice(_indice(mes) + 1)
 
 
 def conferir_fechamento(con: sqlite3.Connection, mes: str, hoje: date) -> Conferencia:
@@ -302,3 +306,35 @@ def _exigir_status(con: sqlite3.Connection, mes: str, status: str) -> None:
     linha = con.execute("SELECT status FROM meses WHERE mes = ?", (mes,)).fetchone()
     if linha is None or linha["status"] != status:
         raise ValueError(f"O mês {mes} não está {status}.")
+
+
+@dataclass(frozen=True)
+class Compromisso:
+    """Assinatura ou parcela, vista a partir de um mês."""
+
+    item: str
+    valor: int
+    no_debito: bool
+    debito_a_partir_de: str | None
+    comeca: str
+    restantes: int | None  # cobranças que faltam, contando a do mês; nulo = assinatura
+    termina: str | None
+
+
+def compromissos(con: sqlite3.Connection, mes: str) -> list[Compromisso]:
+    """Assinaturas e parcelas ainda não encerradas no mês, inclusive as que vão começar."""
+    resultado = []
+    for p in con.execute("SELECT * FROM parcelas ORDER BY valor DESC, item"):
+        total, inicio = p["total_parcelas"], _indice(p["primeira_cobranca"])
+        restantes = termina = None
+        if total is not None:
+            restantes = min(total, inicio + total - _indice(mes))
+            if restantes <= 0:
+                continue
+            termina = _mes_do_indice(inicio + total - 1)
+        resultado.append(Compromisso(
+            # O que ainda não começou vale pela situação da primeira cobrança.
+            p["item"], p["valor"], _no_debito(p, max(mes, p["primeira_cobranca"])),
+            p["debito_a_partir_de"],
+            p["primeira_cobranca"], restantes, termina))
+    return resultado
