@@ -70,7 +70,8 @@ def test_mes_fechado_abre_sem_permitir_salvar(banco):
     carregar(banco, FICTICIOS)
     lancar(banco, "X", -1234)
     banco.execute("UPDATE meses SET status = 'fechado', fechado_em = '2030-12-01'")
-    salvar = {b.label: b.disabled for b in abrir().button if b.label.startswith("Salvar")}
+    salvar = {b.label: b.disabled for b in abrir().button
+              if b.label in ("Salvar contas", "Salvar classificação")}
     assert salvar == {"Salvar contas": True, "Salvar classificação": True}
 
 
@@ -89,7 +90,7 @@ def test_fecha_e_reabre_pela_tela(banco):
     assert tela.title[0].value == "Dezembro/2030"
     assert any("De meses anteriores" in w.value for w in tela.warning)
 
-    tela.selectbox[0].select("2030-11").run()
+    por_rotulo(tela.selectbox, "Mês").select("2030-11").run()
     botao(tela, "Reabrir mês").click().run()
     assert not tela.exception
     assert banco.execute(
@@ -106,3 +107,44 @@ def test_aba_de_assinaturas(banco):
     assert parcelas[["Item", "Faltam", "Termina", "Total que falta"]].values.tolist() == [
         ["PARCELADO", "3x", "janeiro/2031", "R$ 30,00"],
         ["DEBITO COM FIM", "2x", "dezembro/2030", "R$ 0,60"]]
+
+
+def por_rotulo(elementos, texto):
+    return next(e for e in elementos if e.label == texto)
+
+
+def test_inclui_altera_cancela_e_reativa_pela_tela(banco):
+    carregar(banco, FICTICIOS)
+    tela = abrir()
+
+    def parcela(item):
+        return tuple(banco.execute(
+            "SELECT valor, primeira_cobranca, total_parcelas, debito_a_partir_de, "
+            "cancelada_a_partir_de FROM parcelas WHERE item = ?", (item,)).fetchone())
+
+    def clicar(texto):
+        por_rotulo(tela.button, texto).click().run()
+        assert not tela.exception
+
+    por_rotulo(tela.text_input, "Nome").input("AAA NOVA")
+    por_rotulo(tela.text_input, "Valor por mês (R$)").input("texto")
+    clicar("Incluir assinatura")
+    assert "Valor não reconhecido" in tela.error[0].value
+    por_rotulo(tela.text_input, "Valor por mês (R$)").input("25,90")
+    por_rotulo(tela.selectbox, "No débito a partir de").select("2030-12")
+    clicar("Incluir assinatura")
+    assert "AAA NOVA: incluída." in tela.success[0].value
+    assert parcela("AAA NOVA") == (2590, "2030-11", None, "2030-12", None)
+
+    # Em ordem alfabética, a nova é a primeira da lista de alteração.
+    [_, valor] = [t for t in tela.text_input if t.label == "Valor por mês (R$)"]
+    assert valor.value == "25,90"
+    valor.input("30")
+    clicar("Salvar alterações")
+    assert parcela("AAA NOVA") == (3000, "2030-11", None, "2030-12", None)
+
+    por_rotulo(tela.selectbox, "Sem cobrança a partir de").select("2031-01")
+    clicar("Cancelar assinatura")
+    assert parcela("AAA NOVA")[4] == "2031-01"
+    clicar("Reativar")
+    assert parcela("AAA NOVA")[4] is None

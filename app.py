@@ -6,6 +6,7 @@ from datetime import date
 
 import streamlit as st
 
+from gastos.assinaturas import ErroAssinatura, alterar, cancelar, incluir, ler_valor
 from gastos.carga import reais
 from gastos.db import CAMINHO_BANCO, conectar, migrar
 from gastos.extrato import ErroExtrato, importar
@@ -14,9 +15,11 @@ from gastos.mes import (
     compromissos,
     conferir_fechamento,
     fechar_mes,
+    lista_de_meses,
     painel,
     pendencias_anteriores,
     reabrir_mes,
+    somar_meses,
 )
 from gastos.regras import ErroRegra, corrigir, criar_regra
 
@@ -201,12 +204,78 @@ def aba_assinaturas(con, mes: str) -> None:
             hide_index=True, width="stretch", height="content")
 
     def comeco(c) -> dict:
+        if c.cancelada_a_partir_de:
+            return {"Situação": f"Cancelada a partir de {nome_mes(c.cancelada_a_partir_de)}"}
         return {"Situação": "Ativa" if c.comeca <= mes else f"Começa em {nome_mes(c.comeca)}"}
 
     tabela("Assinaturas", [c for c in todos if c.restantes is None], comeco)
     tabela("Parcelas com data para acabar", [c for c in todos if c.restantes is not None],
            lambda c: comeco(c) | {"Faltam": f"{c.restantes}x", "Termina": nome_mes(c.termina),
                                   "Total que falta": reais(c.restantes * c.valor)})
+    st.caption("As mudanças valem para todos os meses abertos. Mês fechado não muda.")
+    with st.expander("Incluir"):
+        formulario_assinatura(con, mes, None)
+    with st.expander("Alterar ou cancelar"):
+        parcelas = {p["id"]: p for p in con.execute("SELECT * FROM parcelas ORDER BY item, id")}
+        if not parcelas:
+            st.caption("Nada cadastrado ainda.")
+            return
+        escolhida = parcelas[st.selectbox(
+            "Qual?", list(parcelas), key=f"escolha-{st.session_state.get('versao', 0)}",
+            format_func=lambda i: parcelas[i]["item"]
+            + (" (cancelada)" if parcelas[i]["cancelada_a_partir_de"] else ""))]
+        formulario_assinatura(con, mes, escolhida)
+        st.divider()
+        cancelamento(con, mes, escolhida)
+
+
+def formulario_assinatura(con, mes: str, atual) -> None:
+    """Inclui quando `atual` é nulo; senão, altera."""
+    chave = f"{atual['id'] if atual else 'nova'}-{st.session_state.get('versao', 0)}"
+    inicio = atual["primeira_cobranca"] if atual else mes
+    debito = atual["debito_a_partir_de"] if atual else None
+    conhecidos = [m for m in (inicio, debito, mes) if m]
+    meses = lista_de_meses(somar_meses(min(conhecidos), -12), somar_meses(max(conhecidos), 24))
+    with st.form(f"form-{chave}", border=False):
+        a, b = st.columns(2)
+        item = a.text_input("Nome", atual["item"] if atual else "", key=f"item-{chave}")
+        texto = b.text_input("Valor por mês (R$)", key=f"valor-{chave}", placeholder="25,90",
+                             value=reais(atual["valor"])[3:] if atual else "")
+        primeira = a.selectbox("Primeira cobrança", meses, meses.index(inicio),
+                               format_func=nome_mes, key=f"inicio-{chave}")
+        total = b.number_input(
+            "Número de parcelas (0 = assinatura, sem data para acabar)", min_value=0, step=1,
+            value=(atual["total_parcelas"] or 0) if atual else 0, key=f"total-{chave}")
+        opcoes = [None, *meses]
+        no_debito = a.selectbox(
+            "No débito a partir de", opcoes, opcoes.index(debito), key=f"debito-{chave}",
+            format_func=lambda m: nome_mes(m) if m else "Fica no cartão")
+        if st.form_submit_button("Salvar alterações" if atual else "Incluir assinatura"):
+            try:
+                campos = (item, ler_valor(texto), primeira, int(total) or None, no_debito)
+                if atual:
+                    alterar(con, atual["id"], *campos)
+                else:
+                    incluir(con, *campos)
+            except ErroAssinatura as erro:
+                st.error(str(erro))
+            else:
+                avisar(f"{item.strip()}: {'alterações salvas' if atual else 'incluída'}.")
+
+
+def cancelamento(con, mes: str, atual) -> None:
+    if fim := atual["cancelada_a_partir_de"]:
+        st.caption(f"Cancelada a partir de {nome_mes(fim)}.")
+        if st.button("Reativar"):
+            cancelar(con, atual["id"], None)
+            avisar(f"{atual['item']}: reativada.")
+        return
+    quando = st.selectbox(
+        "Sem cobrança a partir de", lista_de_meses(mes, somar_meses(mes, 24)),
+        format_func=nome_mes, key=f"cancelar-{atual['id']}-{st.session_state.get('versao', 0)}")
+    if st.button("Cancelar assinatura"):
+        cancelar(con, atual["id"], quando)
+        avisar(f"{atual['item']}: cancelada a partir de {nome_mes(quando)}.")
 
 
 def aba_lancamentos(con, p, aberto: bool) -> None:

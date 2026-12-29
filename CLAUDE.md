@@ -27,6 +27,7 @@ app.py                 tela (Streamlit), sem regra de negócio
 src/gastos/db.py       conexão, schema e migrações
 src/gastos/carga.py    carga inicial a partir de dados/dados_iniciais.json
 src/gastos/extrato.py  leitura de PDF e CSV
+src/gastos/assinaturas.py  incluir, alterar e cancelar assinaturas e parcelas
 src/gastos/regras.py   classificação
 src/gastos/mes.py      status das contas, fechamento e reabertura
 tests/                 pytest, com extratos fictícios em tests/fixtures/
@@ -37,7 +38,7 @@ tests/                 pytest, com extratos fictícios em tests/fixtures/
 Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e entrada é positiva.
 
 - `contas`: id, nome, tipo (`conta`, `dia_a_dia`, `entrada`), categoria, dia_vencimento (pode ser nulo), valor_padrao, valor_varia, ativa, calculado (`fatura_prevista`, `assinaturas_debito` ou nulo; só conta calculada tem valor_padrao nulo)
-- `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
+- `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de, cancelada_a_partir_de (nulo = ativa; cancelar nunca apaga)
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
 - `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos; quita a conta, mas não entra em Sobrou, que confere com o banco); ao fechar, também pago e status finais
 - `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash. Sem conta e sem classificado_por = a classificar; sem conta e com classificado_por = ignorado

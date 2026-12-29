@@ -22,14 +22,16 @@ from gastos.mes import (
     ("2050-01", None, True),
 ])
 def test_parcela_ativa(mes, total, ativa):
-    parcela = {"primeira_cobranca": "2030-11", "total_parcelas": total}
+    parcela = {"primeira_cobranca": "2030-11", "total_parcelas": total,
+               "cancelada_a_partir_de": None}
     assert parcela_ativa(parcela, mes) is ativa
 
 
 @pytest.mark.parametrize("mes", ["2030-13", "2030-00", "2030-1", "11/2030", ""])
 def test_mes_invalido(mes):
     with pytest.raises(ValueError):
-        parcela_ativa({"primeira_cobranca": "2030-11", "total_parcelas": None}, mes)
+        parcela_ativa({"primeira_cobranca": "2030-11", "total_parcelas": None,
+                       "cancelada_a_partir_de": None}, mes)
 
 
 @pytest.mark.parametrize("mes, fatura, debito", [

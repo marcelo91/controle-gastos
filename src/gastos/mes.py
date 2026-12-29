@@ -29,10 +29,17 @@ def _indice(mes: str) -> int:
 
 
 def parcela_ativa(parcela, mes: str) -> bool:
-    """Indica se há cobrança no mês. Sem `total_parcelas`, a assinatura não tem fim."""
+    """Indica se há cobrança no mês. Sem `total_parcelas`, só acaba se for cancelada."""
+    if _cancelada(parcela, mes):
+        return False
     decorridos = _indice(mes) - _indice(parcela["primeira_cobranca"])
     total = parcela["total_parcelas"]
     return decorridos >= 0 and (total is None or decorridos < total)
+
+
+def _cancelada(parcela, mes: str) -> bool:
+    fim = parcela["cancelada_a_partir_de"]
+    return fim is not None and _indice(mes) >= _indice(fim)
 
 
 def _no_debito(parcela, mes: str) -> bool:
@@ -236,8 +243,16 @@ def _mes_do_indice(indice: int) -> str:
     return f"{ano:04d}-{numero + 1:02d}"
 
 
+def lista_de_meses(inicio: str, fim: str) -> list[str]:
+    return [_mes_do_indice(i) for i in range(_indice(inicio), _indice(fim) + 1)]
+
+
+def somar_meses(mes: str, quantidade: int) -> str:
+    return _mes_do_indice(_indice(mes) + quantidade)
+
+
 def mes_seguinte(mes: str) -> str:
-    return _mes_do_indice(_indice(mes) + 1)
+    return somar_meses(mes, 1)
 
 
 def conferir_fechamento(con: sqlite3.Connection, mes: str, hoje: date) -> Conferencia:
@@ -319,12 +334,15 @@ class Compromisso:
     comeca: str
     restantes: int | None  # cobranças que faltam, contando a do mês; nulo = assinatura
     termina: str | None
+    cancelada_a_partir_de: str | None
 
 
 def compromissos(con: sqlite3.Connection, mes: str) -> list[Compromisso]:
     """Assinaturas e parcelas ainda não encerradas no mês, inclusive as que vão começar."""
     resultado = []
     for p in con.execute("SELECT * FROM parcelas ORDER BY valor DESC, item"):
+        if _cancelada(p, mes):
+            continue
         total, inicio = p["total_parcelas"], _indice(p["primeira_cobranca"])
         restantes = termina = None
         if total is not None:
@@ -336,5 +354,5 @@ def compromissos(con: sqlite3.Connection, mes: str) -> list[Compromisso]:
             # O que ainda não começou vale pela situação da primeira cobrança.
             p["item"], p["valor"], _no_debito(p, max(mes, p["primeira_cobranca"])),
             p["debito_a_partir_de"],
-            p["primeira_cobranca"], restantes, termina))
+            p["primeira_cobranca"], restantes, termina, p["cancelada_a_partir_de"]))
     return resultado

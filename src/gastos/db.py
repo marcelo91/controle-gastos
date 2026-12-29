@@ -101,6 +101,9 @@ MIGRACOES: list[list[str]] = [
     ["ALTER TABLE lancamentos ADD COLUMN documento TEXT"],
     # 3: estabelecimento ou favorecido, que só o PDF informa.
     ["ALTER TABLE lancamentos ADD COLUMN detalhe TEXT"],
+    # 4: cancelamento sem apagar o histórico; do mês indicado em diante não há cobrança.
+    [f"ALTER TABLE parcelas ADD COLUMN cancelada_a_partir_de TEXT "
+     f"{_check_mes('cancelada_a_partir_de')}"],
 ]
 
 
