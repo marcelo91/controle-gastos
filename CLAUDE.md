@@ -15,6 +15,7 @@ Usuário único: Marcelo, engenheiro de dados sênior, ex-DBA. Converse em portu
 - Python 3, Streamlit na tela, SQLite no banco, pytest nos testes.
 - Roda no WSL, em `~/projetos/controle-gastos`, aberto no navegador do Windows em `localhost:8501`.
 - Banco em `dados/gastos.db`. Não usar `/mnt/c` para o banco: acesso lento e risco de trava.
+- Abrir a tela: `.venv/bin/streamlit run app.py`. Testes: `.venv/bin/pytest`.
 - Tudo local: nenhum dado financeiro sai da máquina.
 
 ## Estrutura sugerida
@@ -36,7 +37,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 - `contas`: id, nome, tipo (`conta`, `dia_a_dia`, `entrada`), categoria, dia_vencimento (pode ser nulo), valor_padrao, valor_varia, ativa, calculado (`fatura_prevista`, `assinaturas_debito` ou nulo; só conta calculada tem valor_padrao nulo)
 - `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
-- `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos); ao fechar, também pago e status finais
+- `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos; quita a conta, mas não entra em Sobrou, que confere com o banco); ao fechar, também pago e status finais
 - `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash. Sem conta e sem classificado_por = a classificar; sem conta e com classificado_por = ignorado
 - `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
 
@@ -62,7 +63,7 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 - [x] 1. Banco, migração e carga inicial
 - [x] 2. Importação do extrato (PDF; CSV também é aceito)
 - [x] 3. Classificação e regras que aprendem com as correções
-- [ ] 4. Painel do mês
+- [x] 4. Painel do mês
 - [ ] 5. Fechar e reabrir o mês
 - [ ] 6. Atalho no Windows e backup do banco no OneDrive
 

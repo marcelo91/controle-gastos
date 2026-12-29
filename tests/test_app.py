@@ -1,0 +1,65 @@
+"""Abre a tela de verdade, sem navegador, sobre um banco fictício."""
+
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from conftest import FICTICIOS
+from streamlit.testing.v1 import AppTest
+from test_regras import lancar, situacao
+
+from gastos.carga import carregar
+from gastos.db import conectar, migrar
+
+APP = str(Path(__file__).parents[1] / "app.py")
+
+
+@pytest.fixture
+def banco(tmp_path, monkeypatch):
+    caminho = tmp_path / "tela.db"
+    monkeypatch.setenv("GASTOS_BANCO", str(caminho))
+    with closing(conectar(caminho)) as con:
+        migrar(con)
+        yield con
+
+
+def abrir():
+    tela = AppTest.from_file(APP, default_timeout=30).run()
+    assert not tela.exception
+    return tela
+
+
+def test_banco_vazio_orienta_a_carga(banco):
+    assert "carga inicial" in abrir().info[0].value
+
+
+def test_mostra_os_indicadores(banco):
+    carregar(banco, FICTICIOS)
+    lancar(banco, "X", 5000)
+    lancar(banco, "X", -1234, detalhe="LOJA")
+    tela = abrir()
+    assert tela.title[0].value == "Novembro/2030"
+    assert {m.label: m.value for m in tela.metric} == {
+        "Entrou": "R$ 50,00", "Saiu": "R$ 12,34", "Sobrou": "R$ 37,66",
+        "Falta pagar": "R$ 212,30", "Gastos extras": "R$ 12,34", "Sobra prevista": "R$ 737,70"}
+    assert "2 lançamentos a classificar" in tela.warning[0].value
+
+
+def test_cria_regra_a_partir_da_sugestao(banco):
+    carregar(banco, FICTICIOS)
+    id_ = lancar(banco, "X", -1234, detalhe="LOJA NOVA")
+    tela = AppTest.from_file(APP, default_timeout=30)
+    tela.session_state["sugestoes"] = {("LOJA NOVA", "saida"): "GASTO A"}
+    tela.run()
+    tela.button(key="criar-saida-LOJA NOVA").click().run()
+    assert not tela.exception
+    assert "Regra criada" in tela.success[0].value
+    assert situacao(banco, id_) == ("GASTO A", "regra")
+
+
+def test_mes_fechado_abre_sem_permitir_salvar(banco):
+    carregar(banco, FICTICIOS)
+    lancar(banco, "X", -1234)
+    banco.execute("UPDATE meses SET status = 'fechado', fechado_em = '2030-12-01'")
+    salvar = {b.label: b.disabled for b in abrir().button if b.label.startswith("Salvar")}
+    assert salvar == {"Salvar contas": True, "Salvar classificação": True}

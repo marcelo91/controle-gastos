@@ -1,0 +1,228 @@
+"""Tela do controle de gastos. Só apresentação: as regras ficam em src/gastos."""
+
+import os
+from contextlib import closing
+from datetime import date
+
+import streamlit as st
+
+from gastos.carga import reais
+from gastos.db import CAMINHO_BANCO, conectar, migrar
+from gastos.extrato import ErroExtrato, importar
+from gastos.mes import ajustar_conta, painel
+from gastos.regras import ErroRegra, corrigir, criar_regra
+
+IGNORAR = "Ignorar"
+STATUS = {
+    "Atrasada": "🔴 Atrasada",
+    "Parcial": "🟡 Parcial",
+    "Pendente": "⚪ Pendente",
+    "Paga": "🟢 Paga",
+    "Sem cobrança": "➖ Sem cobrança",
+}
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+         "setembro", "outubro", "novembro", "dezembro"]
+
+
+def nome_mes(mes: str) -> str:
+    return f"{MESES[int(mes[5:]) - 1]}/{mes[:4]}"
+
+
+def contar(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def valor(titulo: str):
+    return st.column_config.TextColumn(titulo, alignment="right")
+
+
+def avisar(texto: str) -> None:
+    """Guarda o aviso para depois do recarregamento da tela."""
+    st.session_state.aviso = texto
+    st.session_state.versao = st.session_state.get("versao", 0) + 1
+    st.rerun()
+
+
+def barra_lateral(con) -> str:
+    meses = con.execute("SELECT mes, status FROM meses ORDER BY mes DESC").fetchall()
+    situacao = {m["mes"]: m["status"] for m in meses}
+    with st.sidebar:
+        mes = st.selectbox(
+            "Mês", list(situacao), format_func=lambda m: f"{nome_mes(m)} ({situacao[m]})")
+        with st.form("importar", clear_on_submit=True):
+            arquivo = st.file_uploader("Extrato do banco", type=["pdf", "csv"])
+            enviar = st.form_submit_button("Importar extrato", type="primary")
+        if enviar and arquivo is None:
+            st.warning("Escolha um arquivo primeiro.")
+        elif enviar:
+            try:
+                r = importar(con, arquivo.getvalue(), arquivo.name)
+            except ErroExtrato as erro:
+                st.error(f"Nada foi importado. {erro}")
+            else:
+                avisar(f"{r.novos} lançamentos novos; {r.repetidos} já existiam.")
+        fora = con.execute(
+            "SELECT DISTINCT mes_referencia FROM lancamentos "
+            "WHERE mes_referencia NOT IN (SELECT mes FROM meses) ORDER BY 1").fetchall()
+        if fora:
+            st.caption("Há lançamentos de meses sem painel: "
+                       + ", ".join(nome_mes(m[0]) for m in fora) + ".")
+    return mes
+
+
+def indicadores(p) -> None:
+    linhas = [
+        [("Entrou", p.entrou, "Tudo o que entrou na conta no mês."),
+         ("Saiu", p.saiu, "Tudo o que saiu da conta no mês."),
+         ("Sobrou", p.sobrou, "Entrou menos saiu, só com o que passou pelo banco.")],
+        [("Falta pagar", p.falta_pagar, "O que resta das contas não quitadas."),
+         ("Gastos extras", p.gastos_extras,
+          "O que passou do planejado no dia a dia, mais as saídas sem classificação."),
+         ("Sobra prevista", p.sobra_prevista,
+          "Entradas previstas menos contas e gastos planejados.")],
+    ]
+    for linha in linhas:
+        for coluna, (titulo, centavos, ajuda) in zip(st.columns(3), linha):
+            coluna.metric(titulo, reais(centavos), help=ajuda, border=True)
+
+
+def aba_contas(con, p, aberto: bool) -> None:
+    ordem = list(STATUS)
+    contas = sorted(p.do_tipo("conta"), key=lambda i: (ordem.index(i.status), i.dia_vencimento or 99))
+    st.caption("Preencha **Vence dia** e **Pago por fora** (o que não aparece no extrato deste mês, "
+               "como pagamento antecipado ou por outra conta) e salve.")
+    tabela = st.data_editor(
+        [{"id": i.conta_id, "Conta": i.nome, "Status": STATUS[i.status],
+          "Previsto": reais(i.previsto), "No extrato": reais(i.extrato),
+          "Falta": reais(i.falta), "Vence dia": i.dia_vencimento,
+          "Pago por fora": i.pago_manual / 100} for i in contas],
+        column_config={
+            "id": None,
+            "Previsto": valor("Previsto"), "No extrato": valor("No extrato"),
+            "Falta": valor("Falta"),
+            "Vence dia": st.column_config.NumberColumn(min_value=1, max_value=31, step=1),
+            "Pago por fora": st.column_config.NumberColumn(min_value=0.0, step=0.01, format="localized"),
+        },
+        disabled=True if not aberto else
+        ["id", "Conta", "Status", "Previsto", "No extrato", "Falta"],
+        hide_index=True, width="stretch", height="content",
+        key=f"contas-{p.mes}-{st.session_state.get('versao', 0)}")
+    if st.button("Salvar contas", disabled=not aberto):
+        mudou = 0
+        for antes, linha in zip(contas, tabela):
+            dia = int(linha["Vence dia"]) if linha["Vence dia"] else None
+            manual = round((linha["Pago por fora"] or 0) * 100)
+            if (dia, manual) != (antes.dia_vencimento, antes.pago_manual):
+                ajustar_conta(con, p.mes, antes.conta_id, dia, manual)
+                mudou += 1
+        avisar(contar(mudou, "conta atualizada.", "contas atualizadas.") if mudou else "Nada mudou.")
+
+
+def aba_resumo(itens, colunas) -> None:
+    st.dataframe(
+        [{"Conta": i.nome} | {titulo: reais(calcular(i)) for titulo, calcular in colunas.items()}
+         for i in itens],
+        column_config={titulo: valor(titulo) for titulo in colunas},
+        hide_index=True, width="stretch", height="content")
+
+
+def aba_lancamentos(con, p, aberto: bool) -> None:
+    oferecer_regras(con)
+    so_pendentes = st.toggle(f"Só a classificar ({p.a_classificar})", value=p.a_classificar > 0,
+                             key=f"pendentes-{p.mes}")
+    nomes = {c["id"]: c["nome"] for c in con.execute("SELECT id, nome FROM contas ORDER BY nome")}
+    ids = {nome: id_ for id_, nome in nomes.items()} | {IGNORAR: None}
+    lancamentos = con.execute(
+        "SELECT * FROM lancamentos WHERE mes_referencia = ? "
+        "AND (NOT ? OR (conta_id IS NULL AND classificado_por IS NULL)) ORDER BY data, id",
+        (p.mes, so_pendentes)).fetchall()
+    if not lancamentos:
+        st.info("Nenhum lançamento para mostrar.")
+        return
+
+    def conta_atual(x):
+        return nomes.get(x["conta_id"], IGNORAR if x["classificado_por"] else None)
+
+    tabela = st.data_editor(
+        [{"id": x["id"], "Data": f"{x['data'][8:]}/{x['data'][5:7]}", "Histórico": x["descricao"],
+          "Detalhe": x["detalhe"] or "", "Valor": reais(x["valor"]), "Conta": conta_atual(x)}
+         for x in lancamentos],
+        column_config={
+            "id": None, "Valor": valor("Valor"),
+            "Conta": st.column_config.SelectboxColumn(options=[*nomes.values(), IGNORAR]),
+        },
+        disabled=True if not aberto else ["id", "Data", "Histórico", "Detalhe", "Valor"],
+        hide_index=True, width="stretch",
+        key=f"lancamentos-{p.mes}-{so_pendentes}-{st.session_state.get('versao', 0)}")
+    if st.button("Salvar classificação", disabled=not aberto):
+        sugestoes = st.session_state.setdefault("sugestoes", {})
+        mudou = 0
+        for antes, linha in zip(lancamentos, tabela):
+            if linha["Conta"] and linha["Conta"] != conta_atual(antes):
+                palavra = corrigir(con, antes["id"], ids[linha["Conta"]])
+                sinal = "entrada" if antes["valor"] > 0 else "saida"
+                sugestoes[(palavra, sinal)] = linha["Conta"]
+                mudou += 1
+        avisar(contar(mudou, "lançamento classificado.", "lançamentos classificados.") if mudou else "Nada mudou.")
+
+
+def oferecer_regras(con) -> None:
+    """Depois de uma correção, oferece criar a regra para os próximos lançamentos."""
+    sugestoes = st.session_state.get("sugestoes", {})
+    if not sugestoes:
+        return
+    st.subheader("Repetir nas próximas vezes?")
+    st.caption("A regra vale para todo lançamento que contiver o texto. Encurte se precisar.")
+    for (palavra, sinal), conta in list(sugestoes.items()):
+        texto, criar, dispensar = st.columns([4, 2, 1], vertical_alignment="bottom")
+        chave = f"{sinal}-{palavra}"
+        novo = texto.text_input(f"{'Entrada' if sinal == 'entrada' else 'Saída'} → {conta}",
+                                palavra, key=f"texto-{chave}")
+        if criar.button("Criar regra", key=f"criar-{chave}"):
+            linha = con.execute("SELECT id FROM contas WHERE nome = ?", (conta,)).fetchone()
+            try:
+                criar_regra(con, novo, sinal, linha["id"] if linha else None)
+            except ErroRegra as erro:
+                st.error(str(erro))
+            else:
+                del sugestoes[(palavra, sinal)]
+                avisar(f"Regra criada: {novo} → {conta}.")
+        if dispensar.button("Não", key=f"dispensar-{chave}"):
+            del sugestoes[(palavra, sinal)]
+            st.rerun()
+
+
+def main() -> None:
+    st.set_page_config(page_title="Controle de gastos", page_icon="💰", layout="wide")
+    with closing(conectar(os.environ.get("GASTOS_BANCO", CAMINHO_BANCO))) as con:
+        migrar(con)
+        if con.execute("SELECT 1 FROM meses").fetchone() is None:
+            st.info("O banco está vazio. Rode a carga inicial: `.venv/bin/python -m gastos.carga`")
+            return
+        mes = barra_lateral(con)
+        aberto = con.execute(
+            "SELECT status FROM meses WHERE mes = ?", (mes,)).fetchone()["status"] == "aberto"
+        p = painel(con, mes, date.today())
+        st.title(nome_mes(mes).capitalize())
+        if aviso := st.session_state.pop("aviso", None):
+            st.success(aviso)
+        indicadores(p)
+        if p.a_classificar:
+            st.warning(f"{contar(p.a_classificar, 'lançamento', 'lançamentos')} a classificar, com {reais(p.saida_sem_conta)} "
+                       "de saídas. Veja a aba Lançamentos.")
+        contas, dia_a_dia, entradas, lancamentos = st.tabs(
+            ["Contas", "Dia a dia", "Entradas", "Lançamentos"])
+        with contas:
+            aba_contas(con, p, aberto)
+        with dia_a_dia:
+            aba_resumo(p.do_tipo("dia_a_dia"), {
+                "Planejado": lambda i: i.previsto, "Gasto": lambda i: i.pago,
+                "Passou": lambda i: i.excedente})
+        with entradas:
+            aba_resumo(p.do_tipo("entrada"), {
+                "Previsto": lambda i: i.previsto, "Recebido": lambda i: i.pago})
+        with lancamentos:
+            aba_lancamentos(con, p, aberto)
+
+
+main()

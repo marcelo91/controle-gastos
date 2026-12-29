@@ -1,8 +1,12 @@
-"""Previsto do mês: parcelas, fatura, assinaturas e resumo."""
+"""Previsto, status das contas e painel do mês."""
 
+import calendar
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
+
+from gastos.db import transacao
 
 
 @dataclass(frozen=True)
@@ -87,3 +91,127 @@ def resumo_previsto(con: sqlite3.Connection, mes: str) -> ResumoPrevisto:
             previsto = CALCULOS[linha["calculado"]](con, mes)
         totais[linha["tipo"]] += previsto
     return ResumoPrevisto(totais["entrada"], totais["conta"], totais["dia_a_dia"])
+
+
+@dataclass(frozen=True)
+class ItemMes:
+    """Uma conta no mês, com valores sempre no sentido natural dela."""
+
+    conta_id: int
+    nome: str
+    tipo: str
+    categoria: str
+    dia_vencimento: int | None
+    previsto: int
+    extrato: int  # o que passou pelo banco
+    pago_manual: int  # informado na tela, por não estar no extrato do mês
+    status: str
+
+    @property
+    def pago(self) -> int:
+        return self.extrato + self.pago_manual
+
+    @property
+    def falta(self) -> int:
+        """O que resta de uma conta não quitada, nunca o valor cheio se houve parte paga."""
+        return 0 if self.status in ("Paga", "Sem cobrança") else self.previsto - self.pago
+
+    @property
+    def excedente(self) -> int:
+        return max(0, self.pago - self.previsto)
+
+
+@dataclass(frozen=True)
+class PainelMes:
+    mes: str
+    itens: list[ItemMes]
+    entrou: int
+    saiu: int
+    a_classificar: int  # quantidade
+    saida_sem_conta: int  # valor
+    sobra_prevista: int
+
+    def do_tipo(self, tipo: str) -> list[ItemMes]:
+        return [i for i in self.itens if i.tipo == tipo]
+
+    @property
+    def sobrou(self) -> int:
+        """Só o que passou pelo banco; `pago_manual` não entra, para conferir com o extrato."""
+        return self.entrou - self.saiu
+
+    @property
+    def falta_pagar(self) -> int:
+        return sum(i.falta for i in self.do_tipo("conta"))
+
+    @property
+    def gastos_extras(self) -> int:
+        return sum(i.excedente for i in self.do_tipo("dia_a_dia")) + self.saida_sem_conta
+
+
+def status_conta(
+    previsto: int, pago: int, varia: bool, dia_vencimento: int | None, mes: str, hoje: date
+) -> str:
+    if previsto == 0 and pago == 0:
+        return "Sem cobrança"
+    if pago >= previsto or (varia and pago > 0):
+        return "Paga"
+    _indice(mes)  # valida o formato
+    ano, numero = map(int, mes.split("-"))
+    ultimo = calendar.monthrange(ano, numero)[1]
+    # Sem dia, ou com dia que o mês não tem, vale o fim do mês.
+    if hoje > date(ano, numero, min(dia_vencimento or ultimo, ultimo)):
+        return "Atrasada"
+    return "Parcial" if pago > 0 else "Pendente"
+
+
+def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
+    """Tudo o que a tela mostra de um mês já criado."""
+    sobra_prevista = resumo_previsto(con, mes).sobra_prevista
+    itens = []
+    for c in con.execute(
+        "SELECT c.*, cm.previsto, coalesce(cm.pago_manual, 0) AS manual, "
+        "cm.conta_id IS NOT NULL AS no_mes, coalesce(l.total, 0) AS total "
+        "FROM contas c "
+        "LEFT JOIN contas_mes cm ON cm.conta_id = c.id AND cm.mes = :mes "
+        "LEFT JOIN (SELECT conta_id, sum(valor) AS total FROM lancamentos "
+        "           WHERE mes_referencia = :mes GROUP BY conta_id) l ON l.conta_id = c.id "
+        "WHERE cm.conta_id IS NOT NULL OR l.conta_id IS NOT NULL ORDER BY c.id",
+        {"mes": mes},
+    ).fetchall():
+        previsto = c["previsto"]
+        if previsto is None:
+            calcular = CALCULOS.get(c["calculado"]) if c["no_mes"] else None
+            previsto = calcular(con, mes) if calcular else 0
+        extrato = c["total"] if c["tipo"] == "entrada" else -c["total"]
+        itens.append(ItemMes(
+            conta_id=c["id"], nome=c["nome"], tipo=c["tipo"], categoria=c["categoria"],
+            dia_vencimento=c["dia_vencimento"], previsto=previsto, extrato=extrato,
+            pago_manual=c["manual"],
+            status=status_conta(previsto, extrato + c["manual"], bool(c["valor_varia"]),
+                                c["dia_vencimento"], mes, hoje),
+        ))
+    # Linha ignorada: sem conta, mas com classificado_por.
+    totais = con.execute(
+        "SELECT coalesce(sum(valor) FILTER (WHERE valor > 0), 0) AS entrou, "
+        "coalesce(-sum(valor) FILTER (WHERE valor < 0), 0) AS saiu, "
+        "count(*) FILTER (WHERE conta_id IS NULL) AS sem_conta, "
+        "coalesce(-sum(valor) FILTER (WHERE conta_id IS NULL AND valor < 0), 0) AS saida_sem_conta "
+        "FROM lancamentos WHERE mes_referencia = ? "
+        "AND (conta_id IS NOT NULL OR classificado_por IS NULL)", (mes,)).fetchone()
+    return PainelMes(mes, itens, totais["entrou"], totais["saiu"], totais["sem_conta"],
+                     totais["saida_sem_conta"], sobra_prevista)
+
+
+def ajustar_conta(
+    con: sqlite3.Connection, mes: str, conta_id: int, dia_vencimento: int | None, pago_manual: int
+) -> None:
+    """Grava o dia de vencimento da conta e o que foi pago fora do extrato do mês."""
+    with transacao(con):
+        aberto = con.execute(
+            "SELECT 1 FROM meses WHERE mes = ? AND status = 'aberto'", (mes,)).fetchone()
+        if not aberto:
+            raise ValueError(f"O mês {mes} não está aberto.")
+        con.execute("UPDATE contas SET dia_vencimento = ? WHERE id = ?", (dia_vencimento, conta_id))
+        con.execute(
+            "UPDATE contas_mes SET pago_manual = ? WHERE mes = ? AND conta_id = ?",
+            (pago_manual or None, mes, conta_id))
