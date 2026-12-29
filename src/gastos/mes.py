@@ -170,6 +170,7 @@ def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
     itens = []
     for c in con.execute(
         "SELECT c.*, cm.previsto, coalesce(cm.pago_manual, 0) AS manual, "
+        "cm.status AS status_final, "
         "cm.conta_id IS NOT NULL AS no_mes, coalesce(l.total, 0) AS total "
         "FROM contas c "
         "LEFT JOIN contas_mes cm ON cm.conta_id = c.id AND cm.mes = :mes "
@@ -187,8 +188,10 @@ def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
             conta_id=c["id"], nome=c["nome"], tipo=c["tipo"], categoria=c["categoria"],
             dia_vencimento=c["dia_vencimento"], previsto=previsto, extrato=extrato,
             pago_manual=c["manual"],
-            status=status_conta(previsto, extrato + c["manual"], bool(c["valor_varia"]),
-                                c["dia_vencimento"], mes, hoje),
+            # Mês fechado mostra o status gravado, mesmo que a conta mude depois.
+            status=c["status_final"] or status_conta(
+                previsto, extrato + c["manual"], bool(c["valor_varia"]),
+                c["dia_vencimento"], mes, hoje),
         ))
     # Linha ignorada: sem conta, mas com classificado_por.
     totais = con.execute(
@@ -207,11 +210,95 @@ def ajustar_conta(
 ) -> None:
     """Grava o dia de vencimento da conta e o que foi pago fora do extrato do mês."""
     with transacao(con):
-        aberto = con.execute(
-            "SELECT 1 FROM meses WHERE mes = ? AND status = 'aberto'", (mes,)).fetchone()
-        if not aberto:
-            raise ValueError(f"O mês {mes} não está aberto.")
+        _exigir_status(con, mes, "aberto")
         con.execute("UPDATE contas SET dia_vencimento = ? WHERE id = ?", (dia_vencimento, conta_id))
         con.execute(
             "UPDATE contas_mes SET pago_manual = ? WHERE mes = ? AND conta_id = ?",
             (pago_manual or None, mes, conta_id))
+
+
+@dataclass(frozen=True)
+class Conferencia:
+    """O que avisar antes de fechar o mês."""
+
+    pendentes: list[ItemMes]
+    a_classificar: int
+    ultimo_lancamento: date | None
+    fim_do_mes: date
+
+    @property
+    def extrato_incompleto(self) -> bool:
+        return self.ultimo_lancamento is None or self.ultimo_lancamento < self.fim_do_mes
+
+
+def mes_seguinte(mes: str) -> str:
+    ano, numero = divmod(_indice(mes) + 1, 12)
+    return f"{ano:04d}-{numero + 1:02d}"
+
+
+def conferir_fechamento(con: sqlite3.Connection, mes: str, hoje: date) -> Conferencia:
+    p = painel(con, mes, hoje)
+    ultimo = con.execute(
+        "SELECT max(data) FROM lancamentos WHERE mes_referencia = ?", (mes,)).fetchone()[0]
+    ano, numero = map(int, mes.split("-"))
+    return Conferencia(
+        pendentes=[i for i in p.do_tipo("conta") if i.falta > 0],
+        a_classificar=p.a_classificar,
+        ultimo_lancamento=date.fromisoformat(ultimo) if ultimo else None,
+        fim_do_mes=date(ano, numero, calendar.monthrange(ano, numero)[1]),
+    )
+
+
+def fechar_mes(con: sqlite3.Connection, mes: str, hoje: date) -> str:
+    """Congela valores e status, fecha o mês e abre o seguinte. Devolve o mês seguinte."""
+    with transacao(con):
+        _exigir_status(con, mes, "aberto")
+        anterior = con.execute(
+            "SELECT min(mes) FROM meses WHERE status = 'aberto' AND mes < ?", (mes,)).fetchone()[0]
+        if anterior:
+            raise ValueError(f"Feche antes o mês {anterior}, que ainda está aberto.")
+        for i in painel(con, mes, hoje).itens:
+            con.execute(
+                "INSERT INTO contas_mes (mes, conta_id, previsto, pago, status) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (mes, conta_id) DO UPDATE SET "
+                "previsto = excluded.previsto, pago = excluded.pago, status = excluded.status",
+                (mes, i.conta_id, i.previsto, i.pago, i.status))
+        con.execute(
+            "UPDATE meses SET status = 'fechado', fechado_em = ? WHERE mes = ?",
+            (hoje.isoformat(), mes))
+        seguinte = mes_seguinte(mes)
+        # Já existe quando o mês foi reaberto e está sendo fechado de novo.
+        if not con.execute("SELECT 1 FROM meses WHERE mes = ?", (seguinte,)).fetchone():
+            criar_mes(con, seguinte)
+    return seguinte
+
+
+def reabrir_mes(con: sqlite3.Connection, mes: str) -> None:
+    """Volta a calcular o mês. Lançamentos, ajustes e o mês seguinte ficam como estão."""
+    with transacao(con):
+        _exigir_status(con, mes, "fechado")
+        con.execute("UPDATE meses SET status = 'aberto', fechado_em = NULL WHERE mes = ?", (mes,))
+        con.execute("UPDATE contas_mes SET pago = NULL, status = NULL WHERE mes = ?", (mes,))
+        con.execute(
+            "UPDATE contas_mes SET previsto = NULL WHERE mes = ? "
+            "AND conta_id IN (SELECT id FROM contas WHERE calculado IS NOT NULL)", (mes,))
+
+
+def pendencias_anteriores(con: sqlite3.Connection, mes: str, hoje: date) -> dict[str, int]:
+    """Quanto cada conta ainda deve de meses anteriores.
+
+    O que for pago além do previsto em um mês abate primeiro a dívida que veio de trás.
+    """
+    dividas: dict[str, int] = {}
+    meses = con.execute("SELECT mes FROM meses WHERE mes <= ? ORDER BY mes", (mes,)).fetchall()
+    for (atual,) in meses:
+        for i in painel(con, atual, hoje).do_tipo("conta"):
+            divida = max(0, dividas.get(i.nome, 0) - i.excedente)
+            dividas[i.nome] = divida + (i.falta if atual < mes else 0)
+    return {nome: valor for nome, valor in dividas.items() if valor > 0}
+
+
+def _exigir_status(con: sqlite3.Connection, mes: str, status: str) -> None:
+    linha = con.execute("SELECT status FROM meses WHERE mes = ?", (mes,)).fetchone()
+    if linha is None or linha["status"] != status:
+        raise ValueError(f"O mês {mes} não está {status}.")

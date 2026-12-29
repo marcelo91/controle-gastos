@@ -53,7 +53,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 8. **Sobrou** = entradas menos saídas reais. **Sobra prevista** = entradas previstas menos contas e gastos planejados.
 9. **Gastos extras** = o que passou do planejado em cada gasto do dia a dia, mais o que está sem classificação.
 10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO".
-11. **Fechar mês.** Em uma única transação: gravar valores e status finais, marcar como fechado e criar o mês seguinte com os valores padrão. Contas em aberto não somem: avisar antes de fechar e mostrar as pendências no mês seguinte.
+11. **Fechar mês.** Em uma única transação: gravar valores e status finais, marcar como fechado e criar o mês seguinte com os valores padrão. Contas em aberto não somem: avisar antes de fechar e mostrar as pendências no mês seguinte, até que o pago além do previsto as cubra. Só fecha se não houver mês anterior aberto.
 12. **Reabrir mês** é permitido e não pode apagar lançamentos.
 
 ## Etapas
@@ -64,7 +64,7 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 - [x] 2. Importação do extrato (PDF; CSV também é aceito)
 - [x] 3. Classificação e regras que aprendem com as correções
 - [x] 4. Painel do mês
-- [ ] 5. Fechar e reabrir o mês
+- [x] 5. Fechar e reabrir o mês
 - [ ] 6. Atalho no Windows e backup do banco no OneDrive
 
 **Critério da etapa 1:** com a carga inicial, os totais previstos de dezembro/2026 e janeiro/2027 devem bater com `dados/criterio_etapa1.json` (fora do git, por ter valores reais). O teste `tests/test_criterio_real.py` confere.

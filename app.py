@@ -9,7 +9,14 @@ import streamlit as st
 from gastos.carga import reais
 from gastos.db import CAMINHO_BANCO, conectar, migrar
 from gastos.extrato import ErroExtrato, importar
-from gastos.mes import ajustar_conta, painel
+from gastos.mes import (
+    ajustar_conta,
+    conferir_fechamento,
+    fechar_mes,
+    painel,
+    pendencias_anteriores,
+    reabrir_mes,
+)
 from gastos.regras import ErroRegra, corrigir, criar_regra
 
 IGNORAR = "Ignorar"
@@ -70,6 +77,42 @@ def barra_lateral(con) -> str:
     return mes
 
 
+def fechamento(con, mes: str, aberto: bool) -> None:
+    with st.sidebar:
+        if not aberto:
+            st.caption("Mês fechado: os valores não mudam mais.")
+            if st.button("Reabrir mês"):
+                reabrir_mes(con, mes)
+                avisar(f"{nome_mes(mes).capitalize()} reaberto.")
+            return
+        with st.expander("Fechar mês"):
+            c = conferir_fechamento(con, mes, date.today())
+            avisos = []
+            if c.extrato_incompleto:
+                ate = f"vai até {c.ultimo_lancamento:%d/%m}" if c.ultimo_lancamento else "está vazio"
+                avisos.append(f"O extrato {ate}. Depois de fechar, não dá para importar o resto.")
+            if c.a_classificar:
+                avisos.append(
+                    f"{contar(c.a_classificar, 'lançamento', 'lançamentos')} a classificar.")
+            if c.pendentes:
+                avisos.append(
+                    f"{contar(len(c.pendentes), 'conta em aberto', 'contas em aberto')}, somando "
+                    f"{reais(sum(i.falta for i in c.pendentes))}: "
+                    + ", ".join(i.nome for i in c.pendentes)
+                    + ". A cobrança aparece no mês seguinte.")
+            for aviso in avisos:
+                st.warning(aviso)
+            ciente = not avisos or st.checkbox("Fechar mesmo assim", key=f"ciente-{mes}")
+            if st.button("Fechar mês", disabled=not ciente):
+                try:
+                    seguinte = fechar_mes(con, mes, date.today())
+                except ValueError as erro:
+                    st.error(str(erro))
+                else:
+                    avisar(f"{nome_mes(mes).capitalize()} fechado. "
+                           f"{nome_mes(seguinte).capitalize()} está aberto.")
+
+
 def indicadores(p) -> None:
     linhas = [
         [("Entrou", p.entrou, "Tudo o que entrou na conta no mês."),
@@ -89,6 +132,10 @@ def indicadores(p) -> None:
 def aba_contas(con, p, aberto: bool) -> None:
     ordem = list(STATUS)
     contas = sorted(p.do_tipo("conta"), key=lambda i: (ordem.index(i.status), i.dia_vencimento or 99))
+    if dividas := pendencias_anteriores(con, p.mes, date.today()):
+        st.warning(f"De meses anteriores, ainda faltam {reais(sum(dividas.values()))}: "
+                   + ", ".join(f"{nome} ({reais(v)})" for nome, v in dividas.items())
+                   + ". Não está somado em Falta pagar.")
     st.caption("Preencha **Vence dia** e **Pago por fora** (o que não aparece no extrato deste mês, "
                "como pagamento antecipado ou por outra conta) e salve.")
     tabela = st.data_editor(
@@ -202,6 +249,7 @@ def main() -> None:
         mes = barra_lateral(con)
         aberto = con.execute(
             "SELECT status FROM meses WHERE mes = ?", (mes,)).fetchone()["status"] == "aberto"
+        fechamento(con, mes, aberto)
         p = painel(con, mes, date.today())
         st.title(nome_mes(mes).capitalize())
         if aviso := st.session_state.pop("aviso", None):

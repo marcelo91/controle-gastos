@@ -63,3 +63,25 @@ def test_mes_fechado_abre_sem_permitir_salvar(banco):
     banco.execute("UPDATE meses SET status = 'fechado', fechado_em = '2030-12-01'")
     salvar = {b.label: b.disabled for b in abrir().button if b.label.startswith("Salvar")}
     assert salvar == {"Salvar contas": True, "Salvar classificação": True}
+
+
+def test_fecha_e_reabre_pela_tela(banco):
+    carregar(banco, FICTICIOS)
+
+    def botao(tela, texto):
+        return next(b for b in tela.button if b.label == texto)
+
+    tela = abrir()
+    assert botao(tela, "Fechar mês").disabled  # há avisos e falta confirmar
+    tela.checkbox(key="ciente-2030-11").check().run()
+    botao(tela, "Fechar mês").click().run()
+    assert not tela.exception
+    assert "Dezembro/2030 está aberto" in tela.success[0].value
+    assert tela.title[0].value == "Dezembro/2030"
+    assert any("De meses anteriores" in w.value for w in tela.warning)
+
+    tela.selectbox[0].select("2030-11").run()
+    botao(tela, "Reabrir mês").click().run()
+    assert not tela.exception
+    assert banco.execute(
+        "SELECT status FROM meses WHERE mes = '2030-11'").fetchone()["status"] == "aberto"
