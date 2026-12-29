@@ -1,0 +1,15 @@
+Extrato de: Ag: 0000 | Conta: 00000-0;;;;;
+Data;Histórico;Docto.;Crédito (R$);Débito (R$);Saldo (R$)
+31/10/2030;CRÉDITO  FICTICIO;1;1.000,00; ;1.050,00
+01/11/2030;COMPRA A;2; ;50,00;1.000,00
+01/11/2030;COMPRA A;3; ;50,00;950,00
+02/11/2030;COMPRA B;4; ;1.200,00;250,00
+03/11/2030;CRÉDITO  FICTICIO;5;300,00; ;50,00
+;;;;;
+Os dados acima tem como base 03/11/2030 às 10:00 e estão sujeitos a alterações.;;;;;
+;;;;;
+Lançamentos periódicos;;;;;
+Data;Histórico;Docto.;Crédito (R$);Débito (R$);
+10/11/2030;AGENDADO;9; ;10,00;
+
+;;Total;0,00;10,00;0,00;

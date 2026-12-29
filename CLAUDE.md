@@ -37,7 +37,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 - `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
 - `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos); ao fechar, também pago e status finais
-- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem
+- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato; não entra no hash)
 - `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
 
 ## Regras de negócio
@@ -70,7 +70,8 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 
 ## Pendências a confirmar com o Marcelo
 
-- Nome do banco e colunas do extrato. Ele exporta só CSV ou Excel, sem OFX.
+- Exemplo do extrato em Excel. O CSV já é lido: `Data;Histórico;Docto.;Crédito (R$);Débito (R$);Saldo (R$)`, com saldo sem sinal.
+- Como identificar compras no cartão e PIX: o histórico do banco é genérico e não traz estabelecimento nem favorecido.
 - Dia de vencimento de cada conta (carregadas sem dia por enquanto).
 - Itens com `confirmar` em `dados/dados_iniciais.json`.
 

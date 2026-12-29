@@ -97,6 +97,8 @@ MIGRACOES: list[list[str]] = [
         ) STRICT
         """,
     ],
+    # 2: número do documento, para identificar lançamentos de descrição genérica.
+    ["ALTER TABLE lancamentos ADD COLUMN documento TEXT"],
 ]
 
 
