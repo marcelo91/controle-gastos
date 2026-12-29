@@ -21,6 +21,8 @@ Usuário único: Marcelo, engenheiro de dados sênior, ex-DBA. Converse em portu
 ## Estrutura sugerida
 
 ```
+iniciar.sh             abre a tela; é o que o atalho do Windows chama
+criar_atalho.sh        cria o atalho na área de trabalho do Windows
 app.py                 tela (Streamlit), sem regra de negócio
 src/gastos/db.py       conexão, schema e migrações
 src/gastos/carga.py    carga inicial a partir de dados/dados_iniciais.json
@@ -65,7 +67,7 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 - [x] 3. Classificação e regras que aprendem com as correções
 - [x] 4. Painel do mês
 - [x] 5. Fechar e reabrir o mês
-- [ ] 6. Atalho no Windows e backup do banco no OneDrive
+- [x] 6. Atalho no Windows (backup no OneDrive dispensado pelo Marcelo)
 
 **Critério da etapa 1:** com a carga inicial, os totais previstos de dezembro/2026 e janeiro/2027 devem bater com `dados/criterio_etapa1.json` (fora do git, por ter valores reais). O teste `tests/test_criterio_real.py` confere.
 
