@@ -23,7 +23,7 @@ Usuário único: Marcelo, engenheiro de dados sênior, ex-DBA. Converse em portu
 app.py                 tela (Streamlit), sem regra de negócio
 src/gastos/db.py       conexão, schema e migrações
 src/gastos/carga.py    carga inicial a partir de dados/dados_iniciais.json
-src/gastos/extrato.py  leitura de CSV e Excel
+src/gastos/extrato.py  leitura de PDF e CSV
 src/gastos/regras.py   classificação
 src/gastos/mes.py      status das contas, fechamento e reabertura
 tests/                 pytest, com extratos fictícios em tests/fixtures/
@@ -37,7 +37,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 - `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
 - `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos); ao fechar, também pago e status finais
-- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato; não entra no hash)
+- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash
 - `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
 
 ## Regras de negócio
@@ -60,7 +60,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 Uma por vez, cada uma funcionando, testada e com commit próprio.
 
 - [x] 1. Banco, migração e carga inicial
-- [ ] 2. Importação do extrato (CSV e Excel)
+- [x] 2. Importação do extrato (PDF; CSV também é aceito)
 - [ ] 3. Classificação e regras que aprendem com as correções
 - [ ] 4. Painel do mês
 - [ ] 5. Fechar e reabrir o mês
@@ -70,13 +70,13 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 
 ## Pendências a confirmar com o Marcelo
 
-- Exemplo do extrato em Excel. O CSV já é lido: `Data;Histórico;Docto.;Crédito (R$);Débito (R$);Saldo (R$)`, com saldo sem sinal.
-- Como identificar compras no cartão e PIX: o histórico do banco é genérico e não traz estabelecimento nem favorecido.
 - Dia de vencimento de cada conta (carregadas sem dia por enquanto).
 - Itens com `confirmar` em `dados/dados_iniciais.json`.
 
 ## Cuidados
 
 - `dados/` guarda informação financeira pessoal: nunca versionar, nem copiar valores ou nomes reais para testes ou commits.
+- O repositório no GitHub é público. Antes de cada commit, conferir que não há nada do extrato: nomes, estabelecimentos, valores, documentos, banco. Regras aprendidas ficam só no banco.
+- O PDF é o formato principal: o CSV do banco não traz estabelecimento nem favorecido. Testes geram um PDF fictício; nunca usar o real.
 - Não pedir nem guardar número de conta, cartão ou senha.
 - Antes de qualquer migração que altere dados, copiar o banco.

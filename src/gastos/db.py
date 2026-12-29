@@ -99,6 +99,8 @@ MIGRACOES: list[list[str]] = [
     ],
     # 2: número do documento, para identificar lançamentos de descrição genérica.
     ["ALTER TABLE lancamentos ADD COLUMN documento TEXT"],
+    # 3: estabelecimento ou favorecido, que só o PDF informa.
+    ["ALTER TABLE lancamentos ADD COLUMN detalhe TEXT"],
 ]
 
 

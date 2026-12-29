@@ -6,6 +6,7 @@ dados/
 *.ofx
 *.csv
 *.xlsx
+*.pdf
 !tests/fixtures/*
 
 # Python

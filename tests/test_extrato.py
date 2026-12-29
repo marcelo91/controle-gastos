@@ -2,9 +2,10 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from pdf_ficticio import gerar_pdf
 
 from gastos.db import MIGRACOES, conectar, migrar, versao
-from gastos.extrato import ErroExtrato, centavos, importar, ler_csv, main, normalizar
+from gastos.extrato import ErroExtrato, centavos, importar, ler_csv, ler_pdf, main, normalizar
 
 ARQUIVO = Path(__file__).parent / "fixtures" / "extrato_ficticio.csv"
 CSV = ARQUIVO.read_bytes()
@@ -100,3 +101,66 @@ def test_centavos(texto, valor):
 
 def test_normalizar():
     assert normalizar("  Pagto  Cobrança é ") == "PAGTO COBRANCA E"
+
+
+# Os mesmos lançamentos do CSV: data, histórico, detalhe, documento, crédito, débito, saldo.
+PAGINA_1 = [
+    ("31/10/2030", "CRÉDITO FICTICIO", "REM: PESSOA A 31/10", "0000001", "1.000,00", "", "1.050,00"),
+    ("01/11/2030", "COMPRA A", "LOJA UM", "0000002", "", "50,00", "1.000,00"),
+    ("", "COMPRA A", "LOJA DOIS", "0000003", "", "50,00", "950,00"),
+]
+PAGINA_2 = [
+    ("02/11/2030", "COMPRA B", "", "0000004", "", "1.200,00", "250,00"),
+    ("03/11/2030", "CRÉDITO FICTICIO", "REM: PESSOA B 03/11", "0000005", "300,00", "", "50,00"),
+]
+TOTAL = [("Total", "", "", "", "1.300,00", "1.300,00", "50,00")]
+
+
+def test_pdf_tem_os_mesmos_lancamentos_do_csv_e_o_detalhe():
+    linhas = ler_pdf(gerar_pdf([PAGINA_1, PAGINA_2 + TOTAL]))
+    campos = lambda x: (x.data, x.descricao, x.documento, x.valor)
+    assert [campos(x) for x in linhas] == [campos(x) for x in ler_csv(CSV)]
+    assert [x.detalhe for x in linhas] == [
+        "REM: PESSOA A 31/10", "LOJA UM", "LOJA DOIS", "", "REM: PESSOA B 03/11"]
+
+
+def test_pdf_completa_o_que_veio_do_csv_sem_duplicar(con):
+    pdf = gerar_pdf([PAGINA_1, PAGINA_2 + TOTAL])
+    importar(con, CSV, "x.csv")
+    r = importar(con, pdf, "x.pdf")
+    assert (r.novos, r.repetidos, r.completados) == (0, 5, 4)
+    assert importar(con, pdf, "x.pdf").completados == 0
+    assert importar(con, CSV, "x.csv").completados == 0
+    detalhes = con.execute("SELECT documento, detalhe FROM lancamentos ORDER BY id").fetchall()
+    assert [tuple(d) for d in detalhes][1:4] == [("2", "LOJA UM"), ("3", "LOJA DOIS"), ("4", None)]
+
+
+def test_pdf_importado_direto(con):
+    assert importar(con, gerar_pdf([PAGINA_1, PAGINA_2 + TOTAL]), "x.pdf").novos == 5
+
+
+def trocar(linha, posicao, texto):
+    return (*linha[:posicao], texto, *linha[posicao + 1:])
+
+
+@pytest.mark.parametrize("paginas, mensagem", [
+    ([PAGINA_1, PAGINA_2], "total"),
+    ([PAGINA_2 + TOTAL], "total do extrato"),
+    ([PAGINA_1[:2], PAGINA_2 + TOTAL], "saldo não fecha"),
+    ([PAGINA_1 + TOTAL, PAGINA_2], "depois do total"),
+    ([PAGINA_1, [trocar(PAGINA_2[0], 1, ""), PAGINA_2[1], *TOTAL]], "sem histórico"),
+    ([PAGINA_1, [trocar(PAGINA_2[0], 4, "1,00"), PAGINA_2[1], *TOTAL]], "só um deles"),
+    ([PAGINA_1, [trocar(PAGINA_2[0], 0, "Aviso"), PAGINA_2[1], *TOTAL]], "Página 2"),
+    ([TOTAL], "não tem lançamentos"),
+])
+def test_recusa_pdf_com_problema(con, paginas, mensagem):
+    with pytest.raises(ErroExtrato, match=mensagem):
+        importar(con, gerar_pdf(paginas), "x.pdf")
+    assert total(con) == 0
+
+
+def test_recusa_pdf_que_nao_e_extrato():
+    with pytest.raises(ErroExtrato, match="cabeçalho"):
+        ler_pdf(gerar_pdf([PAGINA_1], cabecalho=False))
+    with pytest.raises(ErroExtrato, match="abrir"):
+        ler_pdf(b"%PDF-1.4 quebrado")
