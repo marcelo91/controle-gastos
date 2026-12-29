@@ -1,0 +1,20 @@
+{
+ "mes_inicial": "2030-11",
+ "contas": [
+  {"nome": "Renda A", "tipo": "entrada", "categoria": "Entrada", "dia_vencimento": null, "valor_padrao": 100000, "valor_varia": false},
+  {"nome": "CONTA A", "tipo": "conta", "categoria": "Casa", "dia_vencimento": 10, "valor_padrao": 20000, "valor_varia": true, "confirmar": "Pendência fictícia."},
+  {"nome": "FATURA A", "tipo": "conta", "categoria": "Cartão", "dia_vencimento": null, "valor_padrao": null, "valor_varia": false, "calculado": "fatura_prevista"},
+  {"nome": "DEBITO A", "tipo": "conta", "categoria": "Cartão", "dia_vencimento": null, "valor_padrao": null, "valor_varia": false, "calculado": "assinaturas_debito"},
+  {"nome": "GASTO A", "tipo": "dia_a_dia", "categoria": "Dia a dia", "dia_vencimento": null, "valor_padrao": 5000, "valor_varia": false}
+ ],
+ "parcelas": [
+  {"item": "PARCELADO", "valor": 1000, "primeira_cobranca": "2030-11", "total_parcelas": 3, "debito_a_partir_de": null},
+  {"item": "ASSINATURA", "valor": 200, "primeira_cobranca": "2030-11", "total_parcelas": null, "debito_a_partir_de": "2030-12"},
+  {"item": "DEBITO COM FIM", "valor": 30, "primeira_cobranca": "2030-11", "total_parcelas": 2, "debito_a_partir_de": "2030-12"}
+ ],
+ "regras": [
+  {"palavra": "PALAVRA A", "sinal": "saida", "conta": "CONTA A", "prioridade": 1},
+  {"palavra": "PALAVRA A", "sinal": "entrada", "conta": "Renda A", "prioridade": 1},
+  {"palavra": "SALDO", "sinal": "saida", "conta": "Ignorar", "prioridade": 2}
+ ]
+}

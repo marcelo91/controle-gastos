@@ -1,0 +1,81 @@
+# Controle de gastos
+
+Aplicação pessoal e local para controlar entradas, contas a pagar e gastos extras a partir do extrato bancário.
+Usuário único: Marcelo, engenheiro de dados sênior, ex-DBA. Converse em português do Brasil.
+
+## Objetivo
+
+- Subir o extrato por um botão e classificar os lançamentos automaticamente.
+- Ver em uma tela o que entrou, o que saiu, quanto sobrou e quais contas do mês ainda não foram pagas.
+- Fechar o mês por um botão: guardar o histórico e abrir o mês seguinte com as contas zeradas.
+- Estratégia do usuário: concentrar os gastos em um único cartão de débito e usar o crédito só para parcelas.
+
+## Stack
+
+- Python 3, Streamlit na tela, SQLite no banco, pytest nos testes.
+- Roda no WSL, em `~/projetos/controle-gastos`, aberto no navegador do Windows em `localhost:8501`.
+- Banco em `dados/gastos.db`. Não usar `/mnt/c` para o banco: acesso lento e risco de trava.
+- Tudo local: nenhum dado financeiro sai da máquina.
+
+## Estrutura sugerida
+
+```
+app.py                 tela (Streamlit), sem regra de negócio
+src/gastos/db.py       conexão, schema e migrações
+src/gastos/carga.py    carga inicial a partir de dados/dados_iniciais.json
+src/gastos/extrato.py  leitura de CSV e Excel
+src/gastos/regras.py   classificação
+src/gastos/mes.py      status das contas, fechamento e reabertura
+tests/                 pytest, com extratos fictícios em tests/fixtures/
+```
+
+## Modelo de dados
+
+Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e entrada é positiva.
+
+- `contas`: id, nome, tipo (`conta`, `dia_a_dia`, `entrada`), categoria, dia_vencimento (pode ser nulo), valor_padrao, valor_varia, ativa, calculado (`fatura_prevista`, `assinaturas_debito` ou nulo; só conta calculada tem valor_padrao nulo)
+- `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
+- `meses`: mes, status (`aberto`, `fechado`), fechado_em
+- `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos); ao fechar, também pago e status finais
+- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem
+- `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
+
+## Regras de negócio
+
+1. **Importação sem duplicar.** O hash usa data, valor, descrição normalizada e a ordem de ocorrência entre linhas idênticas do mesmo arquivo. Assim, dois gastos iguais no mesmo dia são mantidos, e reimportar o arquivo não cria nada.
+2. **Classificação.** Normalizar maiúsculas e acentos. Ordem: ajuste manual, regras do usuário, regras iniciais. Saída sem regra fica "A classificar"; entrada sem regra vira "Outras entradas".
+3. **O sinal importa.** ALUGUEL na saída é conta paga; na entrada é aluguel recebido.
+4. **Aprendizado.** Ao corrigir uma classificação, oferecer a criação de uma regra. Ela vale para meses abertos e nunca altera mês fechado.
+5. **Ignorar** linhas de saldo e de aplicação ou resgate automáticos.
+6. **Status da conta:** Sem cobrança (previsto e pago zerados), Paga (pago >= previsto, ou qualquer pagamento se `valor_varia`), Atrasada (venceu sem quitar), Parcial, Pendente. Sem dia de vencimento, só atrasa depois do fim do mês.
+7. **Falta pagar** = previsto menos pago nas contas não quitadas, nunca o valor cheio de uma conta paga em parte.
+8. **Sobrou** = entradas menos saídas reais. **Sobra prevista** = entradas previstas menos contas e gastos planejados.
+9. **Gastos extras** = o que passou do planejado em cada gasto do dia a dia, mais o que está sem classificação.
+10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO".
+11. **Fechar mês.** Em uma única transação: gravar valores e status finais, marcar como fechado e criar o mês seguinte com os valores padrão. Contas em aberto não somem: avisar antes de fechar e mostrar as pendências no mês seguinte.
+12. **Reabrir mês** é permitido e não pode apagar lançamentos.
+
+## Etapas
+
+Uma por vez, cada uma funcionando, testada e com commit próprio.
+
+- [x] 1. Banco, migração e carga inicial
+- [ ] 2. Importação do extrato (CSV e Excel)
+- [ ] 3. Classificação e regras que aprendem com as correções
+- [ ] 4. Painel do mês
+- [ ] 5. Fechar e reabrir o mês
+- [ ] 6. Atalho no Windows e backup do banco no OneDrive
+
+**Critério da etapa 1:** com a carga inicial, os totais previstos de dezembro/2026 e janeiro/2027 devem bater com `dados/criterio_etapa1.json` (fora do git, por ter valores reais). O teste `tests/test_criterio_real.py` confere.
+
+## Pendências a confirmar com o Marcelo
+
+- Nome do banco e colunas do extrato. Ele exporta só CSV ou Excel, sem OFX.
+- Dia de vencimento de cada conta (carregadas sem dia por enquanto).
+- Itens com `confirmar` em `dados/dados_iniciais.json`.
+
+## Cuidados
+
+- `dados/` guarda informação financeira pessoal: nunca versionar, nem copiar valores ou nomes reais para testes ou commits.
+- Não pedir nem guardar número de conta, cartão ou senha.
+- Antes de qualquer migração que altere dados, copiar o banco.
