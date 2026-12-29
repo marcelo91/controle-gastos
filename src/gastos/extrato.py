@@ -7,7 +7,6 @@ import io
 import re
 import sqlite3
 import sys
-import unicodedata
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ import pdfplumber
 from pdfplumber.utils.exceptions import PdfminerException
 
 from gastos.db import CAMINHO_BANCO, conectar, migrar, transacao
+from gastos.regras import classificar, normalizar
 
 COLUNAS = ["DATA", "HISTORICO", "DOCTO.", "CREDITO (R$)", "DEBITO (R$)", "SALDO (R$)"]
 
@@ -40,13 +40,6 @@ class Resultado:
     novos: int
     repetidos: int
     completados: int  # já existiam e receberam o detalhe
-
-
-def normalizar(texto: str) -> str:
-    """Maiúsculas, sem acentos e com espaços simples."""
-    sem_acento = unicodedata.normalize("NFKD", texto)
-    sem_acento = "".join(c for c in sem_acento if not unicodedata.combining(c))
-    return " ".join(sem_acento.upper().split())
 
 
 def centavos(texto: str) -> int:
@@ -235,7 +228,7 @@ def com_hash(linhas: list[Linha]) -> list[tuple[str, Linha]]:
 
 
 def importar(con: sqlite3.Connection, conteudo: bytes, nome_arquivo: str) -> Resultado:
-    """Grava os lançamentos novos em uma transação. Reimportar não cria nada.
+    """Grava e classifica os lançamentos novos em uma transação. Reimportar não cria nada.
 
     O detalhe fica fora do hash: um PDF completa o que já veio de um CSV, sem duplicar.
     """
@@ -263,6 +256,7 @@ def importar(con: sqlite3.Connection, conteudo: bytes, nome_arquivo: str) -> Res
             ).rowcount
             for h, x in linhas if x.detalhe and h in existentes
         )
+        classificar(con)
     return Resultado(len(novas), len(linhas) - len(novas), completados)
 
 

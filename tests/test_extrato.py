@@ -164,3 +164,11 @@ def test_recusa_pdf_que_nao_e_extrato():
         ler_pdf(gerar_pdf([PAGINA_1], cabecalho=False))
     with pytest.raises(ErroExtrato, match="abrir"):
         ler_pdf(b"%PDF-1.4 quebrado")
+
+
+def test_importar_ja_classifica(con_carregado):
+    con_carregado.execute("UPDATE regras SET palavra = 'LOJA DOIS' WHERE id = 1")
+    importar(con_carregado, gerar_pdf([PAGINA_1, PAGINA_2 + TOTAL]), "x.pdf")
+    linhas = con_carregado.execute(
+        "SELECT documento FROM lancamentos WHERE classificado_por = 'regra'").fetchall()
+    assert [x["documento"] for x in linhas] == ["3"]

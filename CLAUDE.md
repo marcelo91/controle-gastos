@@ -37,7 +37,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 - `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
 - `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos); ao fechar, também pago e status finais
-- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash
+- `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash. Sem conta e sem classificado_por = a classificar; sem conta e com classificado_por = ignorado
 - `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
 
 ## Regras de negócio
@@ -61,7 +61,7 @@ Uma por vez, cada uma funcionando, testada e com commit próprio.
 
 - [x] 1. Banco, migração e carga inicial
 - [x] 2. Importação do extrato (PDF; CSV também é aceito)
-- [ ] 3. Classificação e regras que aprendem com as correções
+- [x] 3. Classificação e regras que aprendem com as correções
 - [ ] 4. Painel do mês
 - [ ] 5. Fechar e reabrir o mês
 - [ ] 6. Atalho no Windows e backup do banco no OneDrive
