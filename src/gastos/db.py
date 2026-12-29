@@ -104,6 +104,8 @@ MIGRACOES: list[list[str]] = [
     # 4: cancelamento sem apagar o histórico; do mês indicado em diante não há cobrança.
     [f"ALTER TABLE parcelas ADD COLUMN cancelada_a_partir_de TEXT "
      f"{_check_mes('cancelada_a_partir_de')}"],
+    # 5: valor real do mês (fatura que chegou, por exemplo), que vale no lugar do previsto.
+    ["ALTER TABLE contas_mes ADD COLUMN previsto_manual INTEGER CHECK (previsto_manual >= 0)"],
 ]
 
 

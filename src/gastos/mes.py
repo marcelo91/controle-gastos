@@ -87,7 +87,7 @@ def resumo_previsto(con: sqlite3.Connection, mes: str) -> ResumoPrevisto:
         raise ValueError(f"O mês {mes} não existe no banco.")
     totais = {"entrada": 0, "conta": 0, "dia_a_dia": 0}
     linhas = con.execute(
-        "SELECT c.tipo, c.calculado, cm.previsto "
+        "SELECT c.tipo, c.calculado, coalesce(cm.previsto_manual, cm.previsto) AS previsto "
         "FROM contas_mes cm JOIN contas c ON c.id = cm.conta_id WHERE cm.mes = ?",
         (mes,),
     )
@@ -176,7 +176,8 @@ def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
     sobra_prevista = resumo_previsto(con, mes).sobra_prevista
     itens = []
     for c in con.execute(
-        "SELECT c.*, cm.previsto, coalesce(cm.pago_manual, 0) AS manual, "
+        "SELECT c.*, coalesce(cm.previsto_manual, cm.previsto) AS previsto, "
+        "coalesce(cm.pago_manual, 0) AS manual, "
         "cm.status AS status_final, "
         "cm.conta_id IS NOT NULL AS no_mes, coalesce(l.total, 0) AS total "
         "FROM contas c "
@@ -222,6 +223,19 @@ def ajustar_conta(
         con.execute(
             "UPDATE contas_mes SET pago_manual = ? WHERE mes = ? AND conta_id = ?",
             (pago_manual or None, mes, conta_id))
+
+
+def definir_previsto(
+    con: sqlite3.Connection, mes: str, conta_id: int, valor: int | None
+) -> None:
+    """Informa o valor real da conta no mês; nulo volta ao previsto normal."""
+    with transacao(con):
+        _exigir_status(con, mes, "aberto")
+        mudou = con.execute(
+            "UPDATE contas_mes SET previsto_manual = ? WHERE mes = ? AND conta_id = ?",
+            (valor, mes, conta_id)).rowcount
+        if not mudou:
+            raise ValueError(f"A conta {conta_id} não está no mês {mes}.")
 
 
 @dataclass(frozen=True)

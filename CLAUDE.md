@@ -40,7 +40,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 - `contas`: id, nome, tipo (`conta`, `dia_a_dia`, `entrada`), categoria, dia_vencimento (pode ser nulo), valor_padrao, valor_varia, ativa, calculado (`fatura_prevista`, `assinaturas_debito` ou nulo; só conta calculada tem valor_padrao nulo)
 - `parcelas`: id, item, valor, primeira_cobranca, total_parcelas (nulo = assinatura), debito_a_partir_de, cancelada_a_partir_de (nulo = ativa; cancelar nunca apaga)
 - `meses`: mes, status (`aberto`, `fechado`), fechado_em
-- `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), pago_manual (centavos; quita a conta, mas não entra em Sobrou, que confere com o banco); ao fechar, também pago e status finais
+- `contas_mes`: mes, conta_id, previsto (sempre positivo; nulo em conta calculada, que é somada na leitura até o fechamento gravar o valor), previsto_manual (valor real informado, vale no lugar do previsto), pago_manual (centavos; quita a conta, mas não entra em Sobrou, que confere com o banco); ao fechar, também pago e status finais
 - `lancamentos`: id, hash (único), data, mes_referencia, descricao, valor, conta_id, classificado_por (`regra`, `manual`), arquivo_origem, documento (número do extrato), detalhe (estabelecimento ou favorecido, só no PDF). Documento e detalhe não entram no hash. Sem conta e sem classificado_por = a classificar; sem conta e com classificado_por = ignorado
 - `regras`: id, palavra, sinal (`saida`, `entrada`), conta_id ou ignorar, prioridade (maior vence), origem (`inicial`, `usuario`)
 
@@ -55,7 +55,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 7. **Falta pagar** = previsto menos pago nas contas não quitadas, nunca o valor cheio de uma conta paga em parte.
 8. **Sobrou** = entradas menos saídas reais. **Sobra prevista** = entradas previstas menos contas e gastos planejados.
 9. **Gastos extras** = o que passou do planejado em cada gasto do dia a dia, mais o que está sem classificação.
-10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO".
+10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO". A fatura paga no início do mês pertence ao mês anterior.
 11. **Fechar mês.** Em uma única transação: gravar valores e status finais, marcar como fechado e criar o mês seguinte com os valores padrão. Contas em aberto não somem: avisar antes de fechar e mostrar as pendências no mês seguinte, até que o pago além do previsto as cubra. Só fecha se não houver mês anterior aberto.
 12. **Reabrir mês** é permitido e não pode apagar lançamentos.
 

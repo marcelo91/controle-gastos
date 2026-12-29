@@ -7,6 +7,7 @@ from gastos.extrato import ErroExtrato, importar
 from gastos.mes import (
     ajustar_conta,
     conferir_fechamento,
+    definir_previsto,
     fechar_mes,
     mes_seguinte,
     painel,
@@ -144,3 +145,31 @@ def test_pendencia_segue_ate_ser_paga(con_carregado):
     assert pendencias_anteriores(con, "2030-12", FIM) == {"CONTA A": 5000}
     fechar_mes(con, "2030-12", date(2030, 12, 31))
     assert pendencias_anteriores(con, "2031-01", FIM) == {"CONTA A": 5000}
+
+
+def test_valor_informado_vale_no_lugar_do_previsto_e_sobrevive_a_reabertura(con_carregado):
+    con = con_carregado
+    fatura = conta(con, "FATURA A")
+    pagar(con, "FATURA A", 300)
+    definir_previsto(con, "2030-11", fatura, 5000)
+
+    def confere():
+        i = item(con, "FATURA A")
+        assert (i.previsto, i.falta, i.status) == (5000, 4700, "Parcial")
+        assert painel(con, "2030-11", FIM).sobra_prevista == 73770 - (5000 - 1230)
+
+    confere()
+    fechar_mes(con, "2030-11", FIM)
+    confere()
+    with pytest.raises(ValueError, match="não está aberto"):
+        definir_previsto(con, "2030-11", fatura, 1)
+    assert item(con, "FATURA A", "2030-12").previsto == 1000  # o mês seguinte segue o cálculo
+    reabrir_mes(con, "2030-11")
+    confere()
+    definir_previsto(con, "2030-11", fatura, None)
+    assert item(con, "FATURA A").previsto == 1230
+
+
+def test_definir_previsto_exige_conta_do_mes(con_carregado):
+    with pytest.raises(ValueError, match="não está no mês"):
+        definir_previsto(con_carregado, "2030-11", 999, 1)
