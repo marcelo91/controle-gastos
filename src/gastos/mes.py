@@ -113,6 +113,7 @@ class ItemMes:
     extrato: int  # o que passou pelo banco
     pago_manual: int  # informado na tela, por não estar no extrato do mês
     status: str
+    previsto_informado: bool  # valor real do mês, no lugar do previsto normal
 
     @property
     def pago(self) -> int:
@@ -177,7 +178,7 @@ def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
     itens = []
     for c in con.execute(
         "SELECT c.*, coalesce(cm.previsto_manual, cm.previsto) AS previsto, "
-        "coalesce(cm.pago_manual, 0) AS manual, "
+        "cm.previsto_manual IS NOT NULL AS informado, coalesce(cm.pago_manual, 0) AS manual, "
         "cm.status AS status_final, "
         "cm.conta_id IS NOT NULL AS no_mes, coalesce(l.total, 0) AS total "
         "FROM contas c "
@@ -200,6 +201,7 @@ def painel(con: sqlite3.Connection, mes: str, hoje: date) -> PainelMes:
             status=c["status_final"] or status_conta(
                 previsto, extrato + c["manual"], bool(c["valor_varia"]),
                 c["dia_vencimento"], mes, hoje),
+            previsto_informado=bool(c["informado"]),
         ))
     # Linha ignorada: sem conta, mas com classificado_por.
     totais = con.execute(
@@ -236,6 +238,26 @@ def definir_previsto(
             (valor, mes, conta_id)).rowcount
         if not mudou:
             raise ValueError(f"A conta {conta_id} não está no mês {mes}.")
+
+
+def mover_lancamento(con: sqlite3.Connection, lancamento_id: int, mes: str) -> None:
+    """Troca o mês em que o lançamento conta. A data do banco não muda.
+
+    O mês de destino pode não ter painel, para tirar o que é de antes do início do controle.
+    """
+    _indice(mes)  # valida o formato
+    with transacao(con):
+        atual = con.execute(
+            "SELECT mes_referencia FROM lancamentos WHERE id = ?", (lancamento_id,)).fetchone()
+        if atual is None:
+            raise ValueError(f"O lançamento {lancamento_id} não existe.")
+        fechado = con.execute(
+            "SELECT min(mes) FROM meses WHERE status = 'fechado' AND mes IN (?, ?)",
+            (atual["mes_referencia"], mes)).fetchone()[0]
+        if fechado:
+            raise ValueError(f"O mês {fechado} está fechado. Reabra antes.")
+        con.execute(
+            "UPDATE lancamentos SET mes_referencia = ? WHERE id = ?", (mes, lancamento_id))
 
 
 @dataclass(frozen=True)

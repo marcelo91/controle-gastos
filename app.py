@@ -14,8 +14,10 @@ from gastos.mes import (
     ajustar_conta,
     compromissos,
     conferir_fechamento,
+    definir_previsto,
     fechar_mes,
     lista_de_meses,
+    mover_lancamento,
     painel,
     pendencias_anteriores,
     reabrir_mes,
@@ -54,6 +56,12 @@ def avisar(texto: str) -> None:
     st.rerun()
 
 
+def meses_sem_painel(con) -> list[str]:
+    return [m[0] for m in con.execute(
+        "SELECT DISTINCT mes_referencia FROM lancamentos "
+        "WHERE mes_referencia NOT IN (SELECT mes FROM meses) ORDER BY 1")]
+
+
 def barra_lateral(con) -> str:
     meses = con.execute("SELECT mes, status FROM meses ORDER BY mes DESC").fetchall()
     situacao = {m["mes"]: m["status"] for m in meses}
@@ -72,12 +80,9 @@ def barra_lateral(con) -> str:
                 st.error(f"Nada foi importado. {erro}")
             else:
                 avisar(f"{r.novos} lançamentos novos; {r.repetidos} já existiam.")
-        fora = con.execute(
-            "SELECT DISTINCT mes_referencia FROM lancamentos "
-            "WHERE mes_referencia NOT IN (SELECT mes FROM meses) ORDER BY 1").fetchall()
-        if fora:
+        if fora := meses_sem_painel(con):
             st.caption("Há lançamentos de meses sem painel: "
-                       + ", ".join(nome_mes(m[0]) for m in fora) + ".")
+                       + ", ".join(map(nome_mes, fora)) + ". Veja na aba Lançamentos.")
     return mes
 
 
@@ -140,22 +145,22 @@ def aba_contas(con, p, aberto: bool) -> None:
         st.warning(f"De meses anteriores, ainda faltam {reais(sum(dividas.values()))}: "
                    + ", ".join(f"{nome} ({reais(v)})" for nome, v in dividas.items())
                    + ". Não está somado em Falta pagar.")
-    st.caption("Preencha **Vence dia** e **Pago por fora** (o que não aparece no extrato deste mês, "
-               "como pagamento antecipado ou por outra conta) e salve.")
+    st.caption("Edite e salve. **Previsto:** o total do mês, incluindo o que já foi pago; apague para "
+               "voltar ao normal. **Pago por fora:** o que não aparece no extrato deste mês.")
     tabela = st.data_editor(
         [{"id": i.conta_id, "Conta": i.nome, "Status": STATUS[i.status],
-          "Previsto": reais(i.previsto), "No extrato": reais(i.extrato),
+          "Previsto": i.previsto / 100, "No extrato": reais(i.extrato),
           "Falta": reais(i.falta), "Vence dia": i.dia_vencimento,
           "Pago por fora": i.pago_manual / 100} for i in contas],
         column_config={
             "id": None,
-            "Previsto": valor("Previsto"), "No extrato": valor("No extrato"),
-            "Falta": valor("Falta"),
+            "Previsto": st.column_config.NumberColumn(min_value=0.0, step=0.01, format="localized"),
+            "No extrato": valor("No extrato"), "Falta": valor("Falta"),
             "Vence dia": st.column_config.NumberColumn(min_value=1, max_value=31, step=1),
             "Pago por fora": st.column_config.NumberColumn(min_value=0.0, step=0.01, format="localized"),
         },
         disabled=True if not aberto else
-        ["id", "Conta", "Status", "Previsto", "No extrato", "Falta"],
+        ["id", "Conta", "Status", "No extrato", "Falta"],
         hide_index=True, width="stretch", height="content",
         key=f"contas-{p.mes}-{st.session_state.get('versao', 0)}")
     if st.button("Salvar contas", disabled=not aberto):
@@ -163,9 +168,16 @@ def aba_contas(con, p, aberto: bool) -> None:
         for antes, linha in zip(contas, tabela):
             dia = int(linha["Vence dia"]) if linha["Vence dia"] else None
             manual = round((linha["Pago por fora"] or 0) * 100)
-            if (dia, manual) != (antes.dia_vencimento, antes.pago_manual):
+            previsto = None if linha["Previsto"] is None else round(linha["Previsto"] * 100)
+            ajuste = (dia, manual) != (antes.dia_vencimento, antes.pago_manual)
+            # Vazio desfaz o valor informado; se não havia nenhum, nada muda.
+            novo_previsto = (antes.previsto_informado if previsto is None
+                             else previsto != antes.previsto)
+            if ajuste:
                 ajustar_conta(con, p.mes, antes.conta_id, dia, manual)
-                mudou += 1
+            if novo_previsto:
+                definir_previsto(con, p.mes, antes.conta_id, previsto)
+            mudou += ajuste or novo_previsto
         avisar(contar(mudou, "conta atualizada.", "contas atualizadas.") if mudou else "Nada mudou.")
 
 
@@ -280,14 +292,22 @@ def cancelamento(con, mes: str, atual) -> None:
 
 def aba_lancamentos(con, p, aberto: bool) -> None:
     oferecer_regras(con)
-    so_pendentes = st.toggle(f"Só a classificar ({p.a_classificar})", value=p.a_classificar > 0,
-                             key=f"pendentes-{p.mes}")
+    mes = p.mes
+    if fora := meses_sem_painel(con):
+        mes = st.selectbox("Mostrar lançamentos de", [p.mes, *fora], format_func=nome_mes,
+                           key=f"origem-{p.mes}")
+        aberto = aberto or mes != p.mes
+    pendentes = con.execute(
+        "SELECT count(*) FROM lancamentos WHERE mes_referencia = ? "
+        "AND conta_id IS NULL AND classificado_por IS NULL", (mes,)).fetchone()[0]
+    so_pendentes = st.toggle(f"Só a classificar ({pendentes})", value=pendentes > 0,
+                             key=f"pendentes-{mes}")
     nomes = {c["id"]: c["nome"] for c in con.execute("SELECT id, nome FROM contas ORDER BY nome")}
     ids = {nome: id_ for id_, nome in nomes.items()} | {IGNORAR: None}
     lancamentos = con.execute(
         "SELECT * FROM lancamentos WHERE mes_referencia = ? "
         "AND (NOT ? OR (conta_id IS NULL AND classificado_por IS NULL)) ORDER BY data, id",
-        (p.mes, so_pendentes)).fetchall()
+        (mes, so_pendentes)).fetchall()
     if not lancamentos:
         st.info("Nenhum lançamento para mostrar.")
         return
@@ -295,27 +315,40 @@ def aba_lancamentos(con, p, aberto: bool) -> None:
     def conta_atual(x):
         return nomes.get(x["conta_id"], IGNORAR if x["classificado_por"] else None)
 
+    fechados = {m["mes"] for m in con.execute("SELECT mes FROM meses WHERE status = 'fechado'")}
+    destinos = {nome_mes(m): m
+                for m in lista_de_meses(somar_meses(min(mes, p.mes), -2), somar_meses(p.mes, 1))
+                if m == mes or m not in fechados}
+    st.caption("**Conta:** corrige a classificação. **Mês:** muda o mês em que o lançamento conta, "
+               "como a fatura paga no começo do mês seguinte.")
     tabela = st.data_editor(
         [{"id": x["id"], "Data": f"{x['data'][8:]}/{x['data'][5:7]}", "Histórico": x["descricao"],
-          "Detalhe": x["detalhe"] or "", "Valor": reais(x["valor"]), "Conta": conta_atual(x)}
+          "Detalhe": x["detalhe"] or "", "Valor": reais(x["valor"]), "Conta": conta_atual(x),
+          "Mês": nome_mes(mes)}
          for x in lancamentos],
         column_config={
             "id": None, "Valor": valor("Valor"),
             "Conta": st.column_config.SelectboxColumn(options=[*nomes.values(), IGNORAR]),
+            "Mês": st.column_config.SelectboxColumn(options=list(destinos), required=True),
         },
         disabled=True if not aberto else ["id", "Data", "Histórico", "Detalhe", "Valor"],
         hide_index=True, width="stretch",
-        key=f"lancamentos-{p.mes}-{so_pendentes}-{st.session_state.get('versao', 0)}")
-    if st.button("Salvar classificação", disabled=not aberto):
+        key=f"lancamentos-{mes}-{so_pendentes}-{st.session_state.get('versao', 0)}")
+    if st.button("Salvar lançamentos", disabled=not aberto):
         sugestoes = st.session_state.setdefault("sugestoes", {})
         mudou = 0
         for antes, linha in zip(lancamentos, tabela):
+            destino = destinos[linha["Mês"]]
             if linha["Conta"] and linha["Conta"] != conta_atual(antes):
                 palavra = corrigir(con, antes["id"], ids[linha["Conta"]])
                 sinal = "entrada" if antes["valor"] > 0 else "saida"
                 sugestoes[(palavra, sinal)] = linha["Conta"]
-                mudou += 1
-        avisar(contar(mudou, "lançamento classificado.", "lançamentos classificados.") if mudou else "Nada mudou.")
+            elif destino == mes:
+                continue
+            if destino != mes:
+                mover_lancamento(con, antes["id"], destino)
+            mudou += 1
+        avisar(contar(mudou, "lançamento atualizado.", "lançamentos atualizados.") if mudou else "Nada mudou.")
 
 
 def oferecer_regras(con) -> None:
@@ -357,11 +390,14 @@ def main() -> None:
         fechamento(con, mes, aberto)
         p = painel(con, mes, date.today())
         st.title(nome_mes(mes).capitalize())
+        # Lugar fixo para os avisos: se mudassem a posição das abas, a tela voltaria à primeira.
+        lugar_aviso = st.container()
         if aviso := st.session_state.pop("aviso", None):
-            st.success(aviso)
+            lugar_aviso.success(aviso)
         indicadores(p)
+        lugar_pendencia = st.container()
         if p.a_classificar:
-            st.warning(f"{contar(p.a_classificar, 'lançamento', 'lançamentos')} a classificar, com {reais(p.saida_sem_conta)} "
+            lugar_pendencia.warning(f"{contar(p.a_classificar, 'lançamento', 'lançamentos')} a classificar, com {reais(p.saida_sem_conta)} "
                        "de saídas. Veja a aba Lançamentos.")
         contas, dia_a_dia, entradas, assinaturas, lancamentos = st.tabs(
             ["Contas", "Dia a dia", "Entradas", "Assinaturas", "Lançamentos"])

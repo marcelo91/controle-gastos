@@ -71,8 +71,8 @@ def test_mes_fechado_abre_sem_permitir_salvar(banco):
     lancar(banco, "X", -1234)
     banco.execute("UPDATE meses SET status = 'fechado', fechado_em = '2030-12-01'")
     salvar = {b.label: b.disabled for b in abrir().button
-              if b.label in ("Salvar contas", "Salvar classificação")}
-    assert salvar == {"Salvar contas": True, "Salvar classificação": True}
+              if b.label in ("Salvar contas", "Salvar lançamentos")}
+    assert salvar == {"Salvar contas": True, "Salvar lançamentos": True}
 
 
 def test_fecha_e_reabre_pela_tela(banco):
@@ -148,3 +148,21 @@ def test_inclui_altera_cancela_e_reativa_pela_tela(banco):
     assert parcela("AAA NOVA")[4] == "2031-01"
     clicar("Reativar")
     assert parcela("AAA NOVA")[4] is None
+
+
+def test_avisos_nao_mudam_a_posicao_das_abas(banco):
+    """Se as abas mudassem de posição, o navegador as remontaria e voltaria à primeira."""
+    carregar(banco, FICTICIOS)
+
+    def posicao(tela):
+        [indice] = [i for i, bloco in tela.main.children.items() if "tab" in {
+            getattr(b, "type", "") for b in getattr(bloco, "children", {}).values()}]
+        return indice
+
+    sem_avisos = posicao(abrir())
+    lancar(banco, "X", -1234)
+    tela = AppTest.from_file(APP, default_timeout=30)
+    tela.session_state["aviso"] = "Salvo."
+    tela.run()
+    assert (len(tela.success), len(tela.warning) > 0) == (1, True)
+    assert posicao(tela) == sem_avisos

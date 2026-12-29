@@ -55,7 +55,7 @@ Dinheiro em centavos (INTEGER). Mês no formato `AAAA-MM`. Saída é negativa e 
 7. **Falta pagar** = previsto menos pago nas contas não quitadas, nunca o valor cheio de uma conta paga em parte.
 8. **Sobrou** = entradas menos saídas reais. **Sobra prevista** = entradas previstas menos contas e gastos planejados.
 9. **Gastos extras** = o que passou do planejado em cada gasto do dia a dia, mais o que está sem classificação.
-10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO". A fatura paga no início do mês pertence ao mês anterior.
+10. **Cartão.** Só a fatura aparece no extrato. A fatura prevista é a soma das parcelas ativas e das assinaturas ainda no crédito. Assinaturas já migradas somam em "ASSINATURAS NO DEBITO". A fatura paga no início do mês pertence ao mês anterior: o lançamento muda de mes_referencia, nunca de data.
 11. **Fechar mês.** Em uma única transação: gravar valores e status finais, marcar como fechado e criar o mês seguinte com os valores padrão. Contas em aberto não somem: avisar antes de fechar e mostrar as pendências no mês seguinte, até que o pago além do previsto as cubra. Só fecha se não houver mês anterior aberto.
 12. **Reabrir mês** é permitido e não pode apagar lançamentos.
 

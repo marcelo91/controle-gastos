@@ -10,6 +10,7 @@ from gastos.mes import (
     definir_previsto,
     fechar_mes,
     mes_seguinte,
+    mover_lancamento,
     painel,
     pendencias_anteriores,
     reabrir_mes,
@@ -173,3 +174,29 @@ def test_valor_informado_vale_no_lugar_do_previsto_e_sobrevive_a_reabertura(con_
 def test_definir_previsto_exige_conta_do_mes(con_carregado):
     with pytest.raises(ValueError, match="não está no mês"):
         definir_previsto(con_carregado, "2030-11", 999, 1)
+
+
+def test_mover_lancamento_muda_o_mes_e_nao_a_data(con_carregado):
+    con = con_carregado
+    pagar(con, "FATURA A", 1230)
+    id_ = con.execute("SELECT id FROM lancamentos").fetchone()["id"]
+    mover_lancamento(con, id_, "2030-10")  # mês sem painel
+    assert (item(con, "FATURA A").pago, painel(con, "2030-11", FIM).saiu) == (0, 0)
+    assert tuple(con.execute("SELECT data, mes_referencia FROM lancamentos").fetchone()) == (
+        "2030-11-05", "2030-10")
+    mover_lancamento(con, id_, "2030-11")
+    assert item(con, "FATURA A").status == "Paga"
+
+
+def test_mover_respeita_mes_fechado(con_carregado):
+    con = con_carregado
+    dentro = lancar(con, "X", -1)
+    fora = lancar(con, "X", -1, mes="2030-12")
+    fechar_mes(con, "2030-11", FIM)
+    for id_, destino in ((dentro, "2030-12"), (fora, "2030-11")):
+        with pytest.raises(ValueError, match="2030-11 está fechado"):
+            mover_lancamento(con, id_, destino)
+    with pytest.raises(ValueError, match="não existe"):
+        mover_lancamento(con, 999, "2030-12")
+    with pytest.raises(ValueError, match="inválido"):
+        mover_lancamento(con, fora, "2030-13")
