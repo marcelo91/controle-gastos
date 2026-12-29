@@ -320,7 +320,8 @@ def aba_lancamentos(con, p, aberto: bool) -> None:
                 for m in lista_de_meses(somar_meses(min(mes, p.mes), -2), somar_meses(p.mes, 1))
                 if m == mes or m not in fechados}
     st.caption("**Conta:** corrige a classificação. **Mês:** muda o mês em que o lançamento conta, "
-               "como a fatura paga no começo do mês seguinte.")
+               "como a fatura paga no começo do mês seguinte. "
+               "Clique na célula para selecionar e de novo para abrir a lista.")
     tabela = st.data_editor(
         [{"id": x["id"], "Data": f"{x['data'][8:]}/{x['data'][5:7]}", "Histórico": x["descricao"],
           "Detalhe": x["detalhe"] or "", "Valor": reais(x["valor"]), "Conta": conta_atual(x),
